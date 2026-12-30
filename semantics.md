@@ -54,6 +54,26 @@ the operator may follow the live checkout for its program or instructions.
 A later edit cannot change an approved installation. This applies equally
 to a build script: build in the land, not under the operator's identity.
 
+A desktop install binds one authenticated land, the destination, the
+previous installation, the exact bytes and the requested actions to one
+fresh operator decision. Neither a name nor an earlier decision conveys
+ownership. A land can introduce a command or user service and update its
+own unchanged installations. It cannot replace or shadow another command
+or unit. An intervening change invalidates the decision. Until publication
+commits, retain the prior files. Recovery restores only unchanged names,
+never discards competing edits, and never replays activation.
+
+Publication puts a command on the operator's PATH without running it.
+An arbitrary user unit is executable desktop code. Show its contents and
+any enable, start or restart action before approval. Report publication
+and activation separately. Never return service logs to the land.
+
+Only the operator-designated release land may propose a Codex channel
+switch. One decision covers the reviewed controller, grant publisher and
+workers together. Keep the previous release available for rollback.
+Active sessions finish on their original release. Selecting a release
+does not attest that the last worker has switched.
+
 Old conversations stay in their original store. Only an explicit operator
 transfer may import one. An ambiguous name, a writer, a conflicting
 destination or an unsupported history must leave the source intact.

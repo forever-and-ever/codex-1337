@@ -61,12 +61,25 @@ async fn pending_upgrade_keeps_admission_open_until_requests_and_turns_are_idle(
     let request = admission.admit().expect("starting a turn");
     let turn = admission.admit_turn_start().expect("Core admits the start");
     let mut shutdown = ShutdownState::default();
-    for _ in 0..2 {
+    #[cfg(target_os = "linux")]
+    let change = {
+        // A switch before the daemon subscribed must still use the idle path.
+        let tmp = tempfile::tempdir().expect("temporary switch");
+        let link = tmp.path().join("current");
+        std::os::unix::fs::symlink(format!("../{}", "b".repeat(64)), &link)
+            .expect("new deployment");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            release_change(link, format!("../{}", "a".repeat(64)).into()),
+        )
+        .await
+        .expect("detect release on startup")
+    };
+    #[cfg(not(target_os = "linux"))]
+    let change = ShutdownSignal::WhenIdle;
+    for signal in [change, ShutdownSignal::WhenIdle] {
         shutdown.on_signal(
-            ShutdownSignal::WhenIdle,
-            /*connection_count*/ 1,
-            /*running_turn_count*/ 0,
-            &admission,
+            signal, /*connection_count*/ 1, /*running_turn_count*/ 0, &admission,
         );
         assert_eq!(
             shutdown.update(

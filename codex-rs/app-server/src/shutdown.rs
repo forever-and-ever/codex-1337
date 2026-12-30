@@ -59,6 +59,42 @@ pub(crate) fn shutdown_signals(enabled: bool) -> io::Result<BoxStream<'static, S
     }
 }
 
+/// One read-only selector may change underneath a pinned worker. Its only
+/// effect is the same idle drain as SIGHUP; it cannot force a busy worker.
+#[cfg(target_os = "linux")]
+pub(crate) fn land_signals(
+    signals: BoxStream<'static, ShutdownSignal>,
+) -> BoxStream<'static, ShutdownSignal> {
+    let Some(current) = std::env::var_os("CODEX_LAND_RELEASE") else {
+        return signals;
+    };
+    let change = futures::stream::once(release_change(
+        std::path::PathBuf::from("/etc/codex-release/current"),
+        std::path::Path::new("..").join(current),
+    ));
+    futures::stream::select(signals, change).boxed()
+}
+
+#[cfg(target_os = "linux")]
+async fn release_change(
+    selector: std::path::PathBuf,
+    current: std::path::PathBuf,
+) -> ShutdownSignal {
+    loop {
+        if let Ok(version) = tokio::fs::read_link(&selector).await
+            && version != current
+            && version.parent() == Some(std::path::Path::new(".."))
+            && version.file_name().is_some_and(|name| {
+                let name = name.as_encoded_bytes();
+                name.len() == 64 && name.iter().all(u8::is_ascii_hexdigit)
+            })
+        {
+            return ShutdownSignal::WhenIdle;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+    }
+}
+
 /// Only a committed drain hands off the listener. Further installs are never a reason to force.
 pub(crate) async fn finish(
     handoff: oneshot::Receiver<BoxStream<'static, ShutdownSignal>>,

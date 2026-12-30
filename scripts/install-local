@@ -11,12 +11,16 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # Staging installs a trial build beside production: its own daemon and
 # `codex-staging` launcher, sharing configuration, credentials and sessions.
 check=no
+lands_staging=no
 case "$#:${1:-}" in
     0:) channel=production ;;
     1:--staging) channel=staging ;;
     1:--land-bundle) channel=lands ;;
+    2:--land-bundle)
+        [ "$2" = --staging ] || die 'expected --land-bundle [--staging]'
+        channel=lands; lands_staging=yes ;;
     1:--check) channel=production; check=yes ;;
-    *) die 'expected no arguments, --check, --staging or --land-bundle' ;;
+    *) die 'expected no arguments, --check, --staging or --land-bundle [--staging]' ;;
 esac
 if [ -e /etc/codex-land-scope.json ] && [ "$check" != yes ] && [ "$channel" != lands ]; then
     die 'use --land-bundle; desktop activation requires approval'
@@ -81,6 +85,7 @@ identity="codex-$codex_version-1337-$short_revision"
 distribution_root="$data_home/codex-1337/distributions"
 [ "$channel" = production ] \
     || distribution_root="$data_home/codex-1337/$channel/distributions"
+[ "$lands_staging" = no ] || distribution_root="$data_home/codex-1337/lands/staging/distributions"
 payload="$distribution_root/$identity"
 set -- codex codex-code-mode-host
 if [ "$channel" = lands ]; then
@@ -143,7 +148,7 @@ if [ ! -d "$payload" ]; then
         install -Dm644 "$root/scripts/local_integration.py" "$package/libexec/local_integration.py"
     fi
     if [ "$channel" = lands ]; then
-        for helper in enter connected.py desktop.py move.py receive.py install.py; do
+        for helper in enter connected.py desktop.py move.py receive.py install.py deploy.py; do
             install -Dm755 "$root/scripts/lands/$helper" "$package/libexec/$helper"
         done
     fi
@@ -151,7 +156,9 @@ if [ ! -d "$payload" ]; then
     {
         printf 'codex_version=%s\nsource_commit=%s\n' "$codex_version" "$revision"
         # The binary reads its channel from here, never from the environment.
-        [ "$channel" != staging ] || printf 'channel=%s\n' "$channel"
+        if [ "$channel" = staging ] || [ "$lands_staging" = yes ]; then
+            printf 'channel=staging\n'
+        fi
     } >"$package/distribution"
     python3 "$root/scripts/tui_revision.py" "$package" "$state_home/codex-1337"
     if [ "$channel" != staging ]; then

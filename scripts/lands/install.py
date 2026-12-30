@@ -1,5 +1,5 @@
 #!/usr/bin/python3 -ISB
-"""Request or approve installation of one executable. Never run the upload."""
+"""Authenticate the installation socket and handle private executable copies."""
 
 import argparse
 import hashlib
@@ -62,14 +62,35 @@ def publish(land: str, name: str, upload: str, digest: str) -> None:
     path.replace(target)
 
 
-def receive(peer: socket.socket, land: str, uid: int) -> None:
+def receive(peer: socket.socket, land: str, uid: int, deployment: list[str]) -> None:
     """The operator's socket unit supplies the land identity, not the sender."""
     _, caller, _ = struct.unpack(
         "3i", peer.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12)
     )
-    if caller != uid or uid == os.getuid():
+    if caller != uid or uid == os.getuid() or not NAME.fullmatch(land):
         raise PermissionError("Wrong peer.")
     peer.settimeout(30)
+    if peer.recv(1, socket.MSG_PEEK) == b"\0":
+        # The legacy header always starts with an ASCII product name.
+        # Pass only operator-supplied arguments and the authenticated socket.
+        if not deployment or not re.fullmatch("[0-9a-f]{24}", deployment[0]):
+            raise PermissionError("Deployment needs a registered installation ID.")
+        if deployment[1:] not in ([], ["--releases"]):
+            raise ValueError("Unknown deployment scope.")
+        peer.setblocking(True)
+        os.set_inheritable(peer.fileno(), True)
+        os.execv(
+            "/usr/bin/python3",
+            [
+                "python3",
+                "-ISB",
+                Path(__file__).resolve().with_name("deploy.py"),
+                "receive",
+                f"{land} · {deployment[0]}",
+                str(uid),
+                *deployment[1:],
+            ],
+        )
     with peer.makefile("rb") as stream:
         header = stream.read(HEADER.size)
         if len(header) != HEADER.size:
@@ -136,9 +157,9 @@ if __name__ == "__main__":
             request(args.file, args.name or args.file.name)
         else:
             match sys.argv[1:]:
-                case ["serve", label, account]:
+                case ["serve", label, account, *flags]:
                     with socket.socket(fileno=0) as peer:
-                        receive(peer, label, pwd.getpwnam(account).pw_uid)
+                        receive(peer, label, pwd.getpwnam(account).pw_uid, flags)
                 case ["publish", origin, product, path, sha]:
                     publish(origin, product, path, sha)
                 case _:

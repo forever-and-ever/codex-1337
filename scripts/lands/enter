@@ -56,6 +56,14 @@ case "$1" in
         if [[ $1 == managed ]]; then
             [[ -d /etc/codex-grants/current && -f /etc/codex-land-scope.json ]]
             [[ -d $work && ! -L $work && -d $data/tmp && ! -L $data/tmp ]]
+            if [[ -n ${LAND_RELEASE_SWITCH:-} ]]; then
+                release=$(basename -- "$(dirname -- "$here")")
+                [[ $release =~ ^[0-9a-f]{64}$ && -L $LAND_RELEASE_SWITCH/current ]]
+                box+=(
+                    --ro-bind "$LAND_RELEASE_SWITCH" /etc/codex-release
+                    --setenv CODEX_LAND_RELEASE "$release"
+                )
+            fi
             box+=(
                 --ro-bind /etc/codex-grants /etc/codex-grants
                 --ro-bind /etc/codex-land-scope.json /etc/codex-land-scope.json
