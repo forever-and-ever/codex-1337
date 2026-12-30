@@ -546,6 +546,7 @@ struct ConfigSkillsCacheKey {
 pub(crate) struct ConfigSkillRootCacheKey {
     path: AbsolutePathBuf,
     scope_rank: u8,
+    managed_revision: Option<std::time::SystemTime>,
     plugin_identity: Option<PluginIdentity>,
     plugin_namespace: Option<String>,
     access: EnvironmentAccessKey,
@@ -578,6 +579,11 @@ pub(crate) fn config_skill_root_cache_key(root: &HostSkillRoot<'_>) -> ConfigSki
     ConfigSkillRootCacheKey {
         path: root.path.clone(),
         scope_rank,
+        // skills/list is also used without a thread watcher. Publication
+        // replaces whole skill directories; renewals leave this root alone.
+        managed_revision: codex_config::land_access::managed_skills()
+            .filter(|path| *path == root.path.as_path())
+            .and_then(|path| path.metadata().ok()?.modified().ok()),
         plugin_identity: root.plugin_identity().cloned(),
         plugin_namespace: root.plugin_namespace().map(str::to_string),
         access: root.file_system.cache_key(),
