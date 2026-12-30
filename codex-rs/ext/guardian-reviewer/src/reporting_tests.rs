@@ -63,6 +63,17 @@ fn review_completion_uses_one_monotonic_duration(
     }))
     .expect("test model");
 
+    for required in [false, true] {
+        let absent = crate::completion::complete_review(
+            GuardianReviewOutcome::Error(crate::GuardianReviewError::NoReviewer),
+            &model,
+            required,
+            report.started.clone(),
+            GuardianReviewAnalyticsResult::without_session(),
+        );
+        assert_eq!(absent.decision.is_some(), required);
+        assert!(absent.assessment_outcome.is_none());
+    }
     let before = report.started_instant.elapsed();
     let (completed, elapsed) = report.complete(
         GuardianReviewOutcome::Error(crate::GuardianReviewError::Timeout),

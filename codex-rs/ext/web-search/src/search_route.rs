@@ -53,6 +53,11 @@ impl SearchExecutor {
         thread_store: &ExtensionData,
         step_store: &ExtensionData,
     ) -> Option<Self> {
+        if !codex_http_client::disclosure::allows(
+            codex_http_client::disclosure::Channel::ChatgptSearch,
+        ) {
+            return None;
+        }
         match route {
             SearchRoute::Unavailable => None,
             // Core captures the selected provider under step admission before contributors run.

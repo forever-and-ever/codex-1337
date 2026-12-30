@@ -228,15 +228,18 @@ impl TurnRequestProcessor {
                     .await
                     .map_err(|error| invalid_request(error.to_string()))?;
             }
-            let default_saved = ConfigEditsBuilder::for_config(&config)
-                .with_edits([ConfigEdit::SetPath {
-                    segments: vec!["wrangler".into(), "default_claude_account".into()],
-                    value: toml_edit::value(&params.account_id),
-                }])
-                .apply()
-                .await
-                .map_err(|error| tracing::warn!(%error, "could not save default Claude account"))
-                .is_ok();
+            let default_saved = codex_http_client::disclosure::grant_directory().is_none()
+                && ConfigEditsBuilder::for_config(&config)
+                    .with_edits([ConfigEdit::SetPath {
+                        segments: vec!["wrangler".into(), "default_claude_account".into()],
+                        value: toml_edit::value(&params.account_id),
+                    }])
+                    .apply()
+                    .await
+                    .map_err(
+                        |error| tracing::warn!(%error, "could not save default Claude account"),
+                    )
+                    .is_ok();
             return Ok(Some(
                 ThreadAccountSelectResponse {
                     account_id: params.account_id,
@@ -270,13 +273,14 @@ impl TurnRequestProcessor {
                 .map_err(|error| invalid_request(error.to_string()))?;
         }
         // The active login, not configuration, records the choice for new conversations.
-        let default_saved = self
-            .thread_manager
-            .auth_manager()
-            .activate_account(&id)
-            .await
-            .map_err(|error| tracing::warn!(%error, "could not activate account"))
-            .is_ok();
+        let default_saved = codex_http_client::disclosure::grant_directory().is_none()
+            && self
+                .thread_manager
+                .auth_manager()
+                .activate_account(&id)
+                .await
+                .map_err(|error| tracing::warn!(%error, "could not activate account"))
+                .is_ok();
         Ok(Some(
             ThreadAccountSelectResponse {
                 account_id: id,

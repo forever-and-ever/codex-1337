@@ -19,7 +19,10 @@ pub enum Channel {
     ClaudeTitle,
     ChatgptReview,
     ClaudeReview,
-    ChatgptDelegate,
+    ChatgptFarmName,
+    ClaudeFarmName,
+    BackgroundReview,
+    ChatgptSearch,
     PluginSync,
     AuxiliaryThread,
 }
@@ -68,9 +71,11 @@ impl Credential {
     pub(super) closed spec fn authorizes(self, c: Channel) -> bool {
         match self {
             Credential::Fixture => c is RecorderStream,
-            Credential::Chatgpt => c is ChatgptStream || c is ChatgptResponses || c is ChatgptBootstrap,
+            Credential::Chatgpt => c is ChatgptStream || c is ChatgptResponses || c is ChatgptBootstrap
+                || c is ChatgptReview || c is ChatgptFarmName || c is ChatgptSearch,
             Credential::OpenRouter => c is RouterResponses || c is RouterCatalog,
-            Credential::Claude => c is ClaudeMessages || c is ClaudeBootstrap,
+            Credential::Claude => c is ClaudeMessages || c is ClaudeBootstrap
+                || c is ClaudeReview || c is ClaudeFarmName,
         }
     }
 }
@@ -93,7 +98,7 @@ pub(super) fn offline() -> Envelope {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
         ensures
-            #![verifier::proof_note("The land can reach exactly its enrolled provider classes; no fixture or borrowed auxiliaries")]
+            #![verifier::proof_note("The land can reach exactly its enrolled provider classes; no fixture or implicit delegation")]
             forall |c: Channel| #[trigger] out.permits(c) ==
                 ((chatgpt && Credential::Chatgpt.authorizes(c)) || (router && Credential::OpenRouter.authorizes(c)) || (claude && Credential::Claude.authorizes(c))),
     ))]
@@ -140,16 +145,41 @@ impl Envelope {
             (Self::Recorder, Channel::RecorderStream) => true,
             (
                 Self::Services { chatgpt, .. },
-                Channel::ChatgptStream | Channel::ChatgptResponses | Channel::ChatgptBootstrap,
+                Channel::ChatgptStream
+                | Channel::ChatgptResponses
+                | Channel::ChatgptBootstrap
+                | Channel::ChatgptReview
+                | Channel::ChatgptFarmName
+                | Channel::ChatgptSearch,
             ) => chatgpt,
             (Self::Services { router, .. }, Channel::RouterResponses | Channel::RouterCatalog) => {
                 router
             }
-            (Self::Services { claude, .. }, Channel::ClaudeMessages | Channel::ClaudeBootstrap) => {
-                claude
-            }
+            (
+                Self::Services { claude, .. },
+                Channel::ClaudeMessages
+                | Channel::ClaudeBootstrap
+                | Channel::ClaudeReview
+                | Channel::ClaudeFarmName,
+            ) => claude,
             _ => false,
         }
+    }
+
+    #[cfg_attr(verus_keep_ghost, verus_spec(out =>
+        ensures
+            #![verifier::proof_note("No direct reader after a ChatGPT grant expires in a ChatGPT-capable installation")]
+            out == (!self.permits(Channel::ChatgptSearch) &&
+                !live.permits(Channel::ChatgptSearch) &&
+                ((self.permits(Channel::RouterResponses) && live.permits(Channel::RouterResponses)) ||
+                 (self.permits(Channel::ClaudeMessages) && live.permits(Channel::ClaudeMessages)))),
+    ))]
+    pub(super) fn reader(self, live: Self) -> bool {
+        let effective = self.restrict(live);
+        !self.admits(Channel::ChatgptSearch)
+            && !live.admits(Channel::ChatgptSearch)
+            && (effective.admits(Channel::RouterResponses)
+                || effective.admits(Channel::ClaudeMessages))
     }
 
     #[cfg_attr(verus_keep_ghost, verus_spec(out =>

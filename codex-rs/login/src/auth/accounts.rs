@@ -92,11 +92,9 @@ pub fn activate_account(
         return Err(unavailable());
     }
     if codex_http_client::disclosure::grant_directory().is_some() {
-        // Only a selector is local. The operator owns all grants and renewals.
-        let mut choice = tempfile::NamedTempFile::new_in(codex_home)?;
-        std::io::Write::write_all(&mut choice, id.as_bytes())?;
-        choice.persist(codex_home.join("land-account"))?;
-        return Ok(());
+        return Err(std::io::Error::other(
+            "Only the land controller can choose the shared login",
+        ));
     }
     backend.write(&document)
 }

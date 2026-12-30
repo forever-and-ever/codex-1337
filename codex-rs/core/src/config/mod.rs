@@ -4905,7 +4905,7 @@ impl Config {
         }
         let config = Self {
             plugins: cfg.plugins,
-            wrangler: cfg.wrangler,
+            wrangler: codex_config::loader::land_preferences::with_grants(cfg.wrangler)?,
             anthropic_prompt_cache: cfg.anthropic_prompt_cache,
             tool_gates: cfg.tool_gates,
             prefer_mxc,

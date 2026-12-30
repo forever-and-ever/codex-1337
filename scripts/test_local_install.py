@@ -144,6 +144,17 @@ class LocalInstallTest(unittest.TestCase):
                 (packages[0] / "distribution").read_text(),
                 "source_commit=reinstalled\ntui_revision=0\n",
             )
+            # The controller and worker can roll independently.
+            (state / "tui-revision-floor").write_text("10\n")
+            package = packages[0]
+            (package / "bin/codex-land").write_bytes(b"fixed")
+            worker = package / "bin/codex-land-server"
+            worker.write_bytes(b"one")
+            self.assertEqual(tui_revision.stamp(package, state), 10)
+            worker.write_bytes(b"two")
+            self.assertEqual(tui_revision.stamp(package, state), 11)
+            worker.write_bytes(b"one")
+            self.assertEqual(tui_revision.stamp(package, state), 10)
 
     @patch.object(local_integration, "in_headless_domain", lambda: False)
     def test_daemon_lifecycle_preserves_data_and_drains_owned_services(self) -> None:
@@ -189,7 +200,9 @@ class LocalInstallTest(unittest.TestCase):
                 # Systemd supervision does not enable the server's durable owners.
                 self.assertIn("--managed-daemon", production_unit)
                 self.assertIn("libexec/codex-headless", production_unit)
-                with patch.object(local_integration, "in_headless_domain", return_value=True):
+                with patch.object(
+                    local_integration, "in_headless_domain", return_value=True
+                ):
                     systemctl.reset_mock()
                     local_integration.integrate("install", prefix)
                     systemctl.assert_not_called()

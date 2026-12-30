@@ -162,13 +162,13 @@ impl Installation {
             Self::Connected(index) => law::connected(
                 index
                     .values()
-                    .any(|item| matches!(item, Enrollment::Chatgpt { .. })),
+                    .any(|item| matches!(item, Enrollment::Chatgpt { .. }) && item.current()),
                 index
                     .values()
                     .any(|item| matches!(item, Enrollment::OpenRouter { .. })),
                 index
                     .values()
-                    .any(|item| matches!(item, Enrollment::Claude { .. })),
+                    .any(|item| matches!(item, Enrollment::Claude { .. }) && item.current()),
             ),
         }
     }

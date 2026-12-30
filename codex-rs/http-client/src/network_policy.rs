@@ -400,6 +400,19 @@ impl NetworkPolicy {
     /// Checks a destination before proxy resolution, DNS, or transport work starts.
     pub fn acquire(&self, url: &Url) -> Result<NetworkPermit, NetworkPolicyDenied> {
         crate::disclosure::preflight(url)?;
+        self.permit_url(url)
+    }
+
+    /// An anonymous reader has no access to an HTTP client or credential.
+    /// Do not turn this permit into a transport exception.
+    pub fn authorize_page(&self, url: &Url) -> Result<NetworkPermit, NetworkPolicyDenied> {
+        if !crate::disclosure::direct_reader() || !matches!(url.scheme(), "https" | "http") {
+            return Err(NetworkPolicyDenied::Destination);
+        }
+        self.permit_url(url)
+    }
+
+    fn permit_url(&self, url: &Url) -> Result<NetworkPermit, NetworkPolicyDenied> {
         if self
             .endpoints
             .as_ref()

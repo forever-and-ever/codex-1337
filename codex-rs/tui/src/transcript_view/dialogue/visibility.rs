@@ -10,6 +10,7 @@ pub(crate) enum Mark {
     Boundary,
     Answer,
     Speech,
+    Receipt,
 }
 
 #[cfg(verus_keep_ghost)]
@@ -24,7 +25,7 @@ pub(crate) open spec fn closed(s: Seq<Mark>, i: int, suffix: bool) -> bool
 }
 
 pub(crate) open spec fn visible(s: Seq<Mark>, i: int, suffix: bool) -> bool {
-    s[i] is Boundary || s[i] is Answer ||
+    s[i] is Receipt || s[i] is Boundary || s[i] is Answer ||
         (s[i] is Speech && !closed(s, i + 1, suffix))
 }
 
@@ -65,7 +66,7 @@ proof fn shift(left: Seq<Mark>, right: Seq<Mark>, i: int, suffix: bool)
         #![verifier::proof_note("Each page returns the exact context needed by its older neighbour")]
         out == closed(old(page)@, 0, suffix),
         final(page).len() == old(page).len(),
-        #![verifier::proof_note("Preserve exactly boundaries, answers and unsuperseded speech")]
+        #![verifier::proof_note("Preserve receipts without changing the surrounding answer boundary")]
         forall|k:int| 0 <= k < old(page).len() ==>
             (!(#[trigger] final(page)@[k] is Work) == visible(old(page)@, k, suffix)),
 ))]
@@ -91,7 +92,7 @@ pub(crate) fn project(page: &mut [Mark], suffix: bool) -> bool {
                     page[i] = Mark::Work;
                 }
             }
-            Mark::Work => {}
+            Mark::Work | Mark::Receipt => {}
         }
     }
     answered

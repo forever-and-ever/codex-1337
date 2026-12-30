@@ -30,6 +30,7 @@ use crate::app_server_session::AppServerSession;
 use crate::app_server_session::AppServerSessionEvent;
 use crate::app_server_session::AppServerStartedThread;
 use crate::app_server_session::BootstrapAccount;
+use crate::app_server_session::session_preparation;
 use crate::backend_id::BackendId;
 use crate::chatwidget::ChatWidget;
 use crate::chatwidget::ThreadInputState;
@@ -59,6 +60,7 @@ pub(super) struct Prepared {
     connection: BackendSession,
     config: Config,
     bootstrap: AppServerBootstrap,
+    seed: Option<Box<session_preparation::ThreadMetadata>>,
 }
 
 impl Prepared {
@@ -71,6 +73,7 @@ impl Prepared {
             connection: BackendSession::new(session),
             config,
             bootstrap,
+            seed: None,
         }
     }
 }
@@ -101,9 +104,14 @@ pub(super) async fn prepare(
         crate::app_server_connection::connect(&target).await?,
         target.thread_params_mode(),
     );
-    let thread = session
-        .thread_read(selection.thread_id, /*include_turns*/ false)
-        .await?;
+    let metadata = session_preparation::read_thread_with_receipt(
+        session_preparation::RequestPolicy::Interactive,
+        selection.backend,
+        &session.request_handle(),
+        selection.thread_id,
+    )
+    .await?;
+    let thread = &metadata.thread;
     if target.uses_remote_workspace() {
         // The seed here supplies local presentation and compatibility configuration.
         // Thread settings come from the selected server, not the outgoing workspace.
@@ -113,9 +121,11 @@ pub(super) async fn prepare(
         config.service_tier = None;
     }
     let bootstrap = session
-        .bootstrap_saved_thread(&config, selection.thread_id, thread)
+        .bootstrap_saved_thread(&config, selection.thread_id, thread.clone())
         .await?;
-    Ok(Box::new(Prepared::new(session, config, bootstrap)))
+    let mut prepared = Prepared::new(session, config, bootstrap);
+    prepared.seed = Some(Box::new(metadata));
+    Ok(Box::new(prepared))
 }
 
 #[derive(Default)]
@@ -470,9 +480,10 @@ impl App {
         event_rx: &mut mpsc::UnboundedReceiver<AppEvent>,
         selection: AgentsOverviewThread,
         target: AppServerTarget,
-        prepared: Option<Prepared>,
+        mut prepared: Option<Prepared>,
     ) -> Result<Vec<BufferedServerRequest>> {
         let old_owner = backend.owner();
+        let seed = prepared.as_mut().and_then(|p| p.seed.take());
         let returning = self.backend_handoffs.parked.remove(&selection.backend);
         let (destination, config, account, catalog, model, returning) =
             if let Some(prepared) = prepared {
@@ -595,6 +606,7 @@ impl App {
             backend.session(),
             selection.thread_id,
             SelectionAfter::SelectOnly,
+            seed,
         );
         Ok(pending)
     }

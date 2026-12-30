@@ -76,6 +76,12 @@ impl Dialogue {
                         .is_some()
                 {
                     Mark::Boundary
+                } else if any.is::<crate::history_cell::FarmReceipt>()
+                    || any
+                        .downcast_ref::<crate::history_cell::NotificationCell>()
+                        .is_some_and(crate::history_cell::NotificationCell::is_receipt)
+                {
+                    Mark::Receipt
                 } else if self.closes(cell.as_ref()) {
                     Mark::Answer
                 } else if any.is::<AgentMarkdownCell>() {

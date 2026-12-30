@@ -86,20 +86,45 @@ impl Distribution {
         }) else {
             return Ok(None);
         };
+        let Some((channel, tui_revision)) = Self::read_manifest(bundle)? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            distributions: distributions.to_path_buf(),
+            channel,
+            tui_revision,
+        }))
+    }
+
+    /// The land launcher exposes only its pinned manifest, never an update root.
+    pub fn running_revision() -> Option<u64> {
+        static REVISION: LazyLock<Option<u64>> = LazyLock::new(|| {
+            if let Some(bundle) = Distribution::running() {
+                return bundle.tui_revision();
+            }
+            let executable = std::env::current_exe().ok()?;
+            match executable.to_str()? {
+                "/opt/bin/codex-land" | "/opt/bin/backend" => {
+                    Distribution::read_manifest(Path::new("/opt")).ok()??.1
+                }
+                _ => None,
+            }
+        });
+        *REVISION
+    }
+
+    fn read_manifest(bundle: &Path) -> io::Result<Option<(Channel, Option<u64>)>> {
         let mut manifest = String::new();
         match std::fs::File::open(bundle.join(MANIFEST_FILENAME)) {
             Ok(file) => file.take(MANIFEST_LIMIT).read_to_string(&mut manifest)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let mut distribution = Self {
-            distributions: distributions.to_path_buf(),
-            channel: Channel::Production,
-            tui_revision: None,
-        };
+        let mut channel = Channel::Production;
+        let mut tui_revision = None;
         for field in manifest.lines().filter_map(|line| line.split_once('=')) {
             match field {
-                ("channel", "staging") => distribution.channel = Channel::Staging,
+                ("channel", "staging") => channel = Channel::Staging,
                 ("channel", channel) => {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
@@ -107,7 +132,7 @@ impl Distribution {
                     ));
                 }
                 ("tui_revision", revision) => {
-                    distribution.tui_revision = Some(
+                    tui_revision = Some(
                         revision
                             .parse()
                             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
@@ -116,7 +141,7 @@ impl Distribution {
                 _ => {}
             }
         }
-        Ok(Some(distribution))
+        Ok(Some((channel, tui_revision)))
     }
 
     pub fn channel(&self) -> Channel {

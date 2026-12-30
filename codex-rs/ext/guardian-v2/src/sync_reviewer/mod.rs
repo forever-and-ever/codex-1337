@@ -151,7 +151,9 @@ impl ThreadLifecycleContributor<Config> for GuardianExtension {
         input: ThreadReadyInput<'a, Config>,
     ) -> ExtensionFuture<'a, ()> {
         Box::pin(async move {
-            if input.session_source.is_internal()
+            if !codex_http_client::disclosure::allows(
+                codex_http_client::disclosure::Channel::BackgroundReview,
+            ) || input.session_source.is_internal()
                 || input
                     .thread_store
                     .get::<Arc<dyn codex_core::guardian_review::AttachedReviewer>>()

@@ -1,6 +1,7 @@
-//! Borrows subscription-only `OpenAI` access without rebinding the conversation.
+//! Selects subscription auxiliaries without rebinding the conversation.
 
 use crate::agent::child_config::switch_agent_provider;
+use crate::agent::control::ProviderAccountSelection;
 use crate::config::Config;
 use crate::session::session::Session;
 use crate::session::turn_context::TurnContext;
@@ -8,8 +9,10 @@ use crate::thread_manager::accounts::AccountInheritance;
 use crate::thread_manager::accounts::account_auth_for_provider;
 use codex_http_client::disclosure;
 use codex_http_client::disclosure::Channel;
+use codex_login::anthropic::AccountStore;
 use codex_model_provider::SharedModelProvider;
 use codex_model_provider::create_model_provider;
+use codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderAdapter;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
@@ -25,13 +28,21 @@ pub struct ChatgptDelegate(Weak<Session>);
 // A land restriction is process-local and cannot be reset between libtest cases.
 #[cfg(test)]
 pub(crate) async fn offline_twin() -> anyhow::Result<bool> {
-    const NAME: &str = "CODEX_TEST_OFFLINE_LAND";
+    let isolated = isolated_fixture().await?;
+    if isolated {
+        disclosure::install_offline()?;
+    }
+    Ok(isolated)
+}
+
+#[cfg(test)]
+pub(crate) async fn isolated_fixture() -> anyhow::Result<bool> {
+    const NAME: &str = "CODEX_TEST_ISOLATED_LAND";
     let test = std::thread::current()
         .name()
         .expect("named test")
         .to_owned();
     if std::env::var(NAME).as_ref() == Ok(&test) {
-        disclosure::install_offline()?;
         return Ok(true);
     }
     let output = tokio::process::Command::new(std::env::current_exe()?)
@@ -42,10 +53,99 @@ pub(crate) async fn offline_twin() -> anyhow::Result<bool> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     anyhow::ensure!(
         output.status.success() && stdout.contains("1 passed"),
-        "offline {test}: {stdout} {}",
+        "isolated {test}: {stdout} {}",
         String::from_utf8_lossy(&output.stderr)
     );
     Ok(false)
+}
+
+/// Each exception has its own admission gate. In particular review is not search.
+#[derive(Clone, Copy)]
+pub(crate) enum Purpose {
+    Search,
+    ThreadTitle,
+    FarmName,
+    Review,
+}
+
+impl Purpose {
+    pub(crate) fn chatgpt(self) -> bool {
+        disclosure::allows(match self {
+            Self::Search => Channel::ChatgptSearch,
+            Self::ThreadTitle => Channel::ChatgptTitle,
+            Self::FarmName => Channel::ChatgptFarmName,
+            Self::Review => Channel::ChatgptReview,
+        })
+    }
+
+    pub(crate) fn claude(self) -> bool {
+        disclosure::allows(match self {
+            Self::Search => return false,
+            Self::ThreadTitle => Channel::ClaudeTitle,
+            Self::FarmName => Channel::ClaudeFarmName,
+            Self::Review => Channel::ClaudeReview,
+        })
+    }
+}
+
+pub(crate) async fn borrow_claude(
+    session: &Session,
+    config: &Config,
+    purpose: Purpose,
+) -> Option<crate::CapturedProvider> {
+    if !purpose.claude()
+        || config.model_provider.adapter == ModelProviderAdapter::ClaudeSubscription
+    {
+        return None;
+    }
+    let provider = config
+        .model_providers
+        .get(CLAUDE_SUBSCRIPTION_PROVIDER_ID)?;
+    if provider.adapter != ModelProviderAdapter::ClaudeSubscription || provider.requires_openai_auth
+    {
+        return None;
+    }
+    let selected = session
+        .services
+        .local_agent_runtime
+        .account_selection
+        .get(CLAUDE_SUBSCRIPTION_PROVIDER_ID);
+    let account = match selected.as_deref() {
+        Some(ProviderAccountSelection::ClaudeSubscription { id }) => id.clone(),
+        Some(_) => return None,
+        None => {
+            let preferences = codex_config::read_account_preferences(config.codex_home.as_path())
+                .await
+                .ok()?
+                .unwrap_or_else(|| config.wrangler.clone());
+            if let Some(id) = preferences.default_claude_account {
+                id
+            } else if disclosure::grant_directory().is_some() {
+                return None;
+            } else {
+                let accounts = AccountStore::new(config.codex_home.to_path_buf())
+                    .list()
+                    .ok()?;
+                let [only] = accounts.as_slice() else {
+                    return None;
+                };
+                only.identity.id().to_string()
+            }
+        }
+    };
+    let provider = create_model_provider(
+        provider.clone(),
+        Some(Arc::clone(&session.services.auth_manager)),
+    );
+    let captured = crate::CapturedProvider::capture_anthropic(&provider, &account).ok()?;
+    captured
+        .provider()
+        .anthropic_auth_context()
+        .ok()??
+        .discovery_auth()
+        .await
+        .ok()?;
+    Some(captured)
 }
 
 pub(crate) struct BorrowedChatgpt {
@@ -98,7 +198,7 @@ impl ChatgptDelegate {
             captured,
             manager,
             ..
-        } = Box::pin(borrow_chatgpt(&session, &config)).await?;
+        } = Box::pin(borrow_chatgpt(&session, &config, Purpose::Search)).await?;
         let model = tokio::time::timeout(Duration::from_secs(/*secs*/ 5), async {
             manager
                 .list_models(
@@ -121,8 +221,9 @@ impl ChatgptDelegate {
 pub(crate) async fn borrow_chatgpt(
     session: &Session,
     config: &Config,
+    purpose: Purpose,
 ) -> Result<BorrowedChatgpt, ChatgptDelegateError> {
-    if !disclosure::allows(Channel::ChatgptDelegate) {
+    if !purpose.chatgpt() {
         return Err(ChatgptDelegateError::DisclosureDenied);
     }
     if !config.model_providers.contains_key(OPENAI_PROVIDER_ID) {

@@ -10,8 +10,38 @@ On a managed desktop, `codex` starts in the default land. From a mapped
 project in `~/programming/lands/NAME` it starts in that project instead.
 Use `codex agents` for all lands, or `codex --land NAME` to stay in one.
 Model shortcuts are shared. Logins and routes are subject to the selected
-land's policy. A land's tools have ordinary network access. Search across
-lands stays in the terminal. Rename by hand; recaps are unavailable.
+land's policy. A land's tools have ordinary network access. The Agents
+filter stays in the terminal. Rename chats by hand; recaps are unavailable.
+For an unnamed farm, only the task text goes to the namer. Both farm
+naming and **Approve for me** prefer ChatGPT, then Claude, within the
+land's grants. Without a model, naming is local and approval is manual
+where permitted.
+
+Standalone `web.run` uses ChatGPT, including from Claude and OpenRouter.
+It sends the operations, search settings (including configured location),
+session and turn metadata, up to two user text messages and about 1,000
+tokens of assistant and agent text. There is no separate user-text limit.
+
+If the installation excludes ChatGPT, including Host, enable live web
+access to use `web_open`. It fetches up to four public URLs without
+prompting. Each site sees the URL, including the query string. The
+reader adds no cookies or chat history. It doesn't follow redirects.
+`web_read` finds text and pages through the last eight results in memory.
+This reader opens known URLs; it has no search engine. An expired ChatGPT
+login doesn't turn it on.
+
+For Full Access **inside that land** and path-addressed farms:
+
+~~~toml
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+[features]
+multi_agent_v2 = true
+~~~
+
+Use `/permissions` to override the default for one chat. A running turn
+keeps the permissions it started with.
 
 Paste images or copy text in the terminal. A click can open a web URL
 or show a read-only snapshot of a project text file in a separate terminal.
@@ -105,8 +135,8 @@ override still wins. The roster, not a UI preference, chooses the server.
 
 Each controller launch derives one read-only system layer for local
 workers: context and compaction limits, verbosity, reasoning summaries,
-Plan effort, personality, tool and project instruction budgets and
-delegation defaults. In each connected service, mount the directory,
+Plan effort, personality, tool and project instruction budgets, farm
+runtime and delegation defaults. In each connected service, mount the directory,
 not its current file, so atomic edits reach the next config load:
 
 ~~~ini
@@ -117,9 +147,21 @@ BindReadOnlyPaths=/home/alice/.local/state/codex-lands/defaults:/etc/codex-land-
 Create the directory before starting the service (0755 inside the
 operator's private state directory). The worker reads the result as
 `/etc/codex/config.toml`. Edit the operator file, not this output.
-Land-local `~/.codex/config.toml` takes precedence. Keep logins, model
-selection, provider routing, approvals, trusted paths, instructions,
-hooks and tools in the land. No controller profile goes over SSH.
+Land-local `~/.codex/config.toml` takes precedence for these settings.
+Keep the last model, provider routing, permissions, trusted paths,
+instructions, hooks and tools in the land. No profile goes over SSH.
+
+Use `/account` to choose a shared ChatGPT or Claude login. The selected
+chat switches as usual. Other local lands pick up the default on the next
+grant refresh (normally within a minute), only if they have that provider.
+Existing chats and open drafts keep their logins. Switching providers or
+sending an old draft doesn't change anyone's default.
+
+Before the first choice, Codex uses the operator's active ChatGPT login
+and configured or sole Claude login. If a chosen login disappears, select
+another. The controller stores a fingerprint per subscription in its
+preferences directory. Only the grant publisher matches it to a login.
+OpenRouter has one operator-provisioned key.
 
 ## Local deployment
 
@@ -159,8 +201,10 @@ tree. Expose only the worker's home under `ProtectHome=tmpfs`. Only home
 and scratch should be writable on the host. Check the complete service:
 filtering set-ID operations can break Bubblewrap at startup, and masking
 parts of the outer procfs can prevent mounting a fresh one. Both launchers
-omit sysfs. The connected worker keeps kernel settings read-only but lets
-nested sandboxes write their own UID and GID maps.
+omit sysfs. Leave the private procfs intact: the worker lacks host
+privileges to change kernel settings, and nested sandboxes need both
+writable ID maps and a fresh procfs. Include a nested Bubblewrap launch
+with `--unshare-pid --proc /proc` in the service check.
 
 Networked workers share the host's loopback interface. Protect private
 listeners with authentication or filter connections by worker UID.
@@ -175,7 +219,8 @@ entry point, keeping the relative layout of the package. Run
 operator-owned environment. Install `receive.py` and the executable
 `install.py` (as `land-install`) in the worker payload.
 
-Run `enter managed /home/<land>` with `connected.py` as the
+Run `libexec/enter managed /home/<land>` from the pinned bundle (with its
+`distribution` manifest) with `connected.py` as the
 worker entry point, beside `backend` and `headless-exec`. Bind the fixed
 provider ceiling at `/etc/codex-land-scope.json`. Example:
 

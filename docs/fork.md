@@ -613,8 +613,11 @@ not that the backend finished resuming. A fresh terminal host is required after 
 
 Install through `scripts/install-local`. Each new installed binary receives the next
 `tui-N`, starting at zero; builds and tests do not increment it. Reinstalling identical
-binary bytes reuses the number. The allocator is durable XDG state at
+binary bytes reuses the number. A Lands revision identifies the controller
+and worker pair. The allocator is durable XDG state at
 `codex-1337/tui-builds.sqlite`, never Cargo scratch. Do not reset it during cleanup.
+When changing builders without the database, put the next unused number
+in `tui-revision-floor` beside it.
 The immutable bundle's `distribution` manifest carries `tui_revision`; preserve that
 manifest when copying a release. The status line and `/status` show the running
 builds: `daemon-41/tui-42` means the UI has updated while the daemon is still on
@@ -822,9 +825,16 @@ the verdict or whether the model actually consulted a source.
 A [land](lands.md) admits only enrolled credentials at their assigned
 service. A managed worker can use ChatGPT, Claude subscriptions and
 OpenRouter, subject to its installation's ceiling. Host admits OpenRouter
-only. The offline profile admits only a local recorder. No controlled
-profile borrows another login for titles, approval review or search.
-Apps and batch are unavailable.
+only. The offline profile admits only a local recorder. With **Approve for me**,
+an action and its review context go to ChatGPT first, then Claude if
+ChatGPT is unavailable, even when the chat uses another model. Only
+reviewers admitted in that land qualify. Without one, Codex asks you
+unless policy requires automatic review. Standalone `web.run` sends the
+search, settings, session metadata and recent context to ChatGPT, even
+from Claude and OpenRouter. It requires a ChatGPT grant. Where the
+operator excludes ChatGPT, live access instead offers a [direct page
+reader](lands.md#daily-use). No background scoring, automatic chat
+titles, hosted Apps or batch.
 
 Ordinary Codex treats OpenAI, Anthropic and OpenRouter as equally trusted
 with conversation data. A privacy or data-locality rule either permits all

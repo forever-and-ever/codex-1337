@@ -19,6 +19,7 @@ use super::ThreadId;
 use super::ThreadInputStateRestoreMode;
 use super::api;
 use super::tui;
+use crate::app_server_session::session_preparation::ThreadMetadata;
 
 impl App {
     pub(in crate::app) async fn select_agents_overview_thread_after(
@@ -70,7 +71,7 @@ impl App {
         if self.reject_pending_permission_root_switch() {
             return Ok(AppRunControl::Continue);
         }
-        self.enqueue_overview_attachment(server, thread_id, after);
+        self.enqueue_overview_attachment(server, thread_id, after, None);
         Ok(AppRunControl::Continue)
     }
 
@@ -79,10 +80,15 @@ impl App {
         server: &AppServerSession,
         thread_id: ThreadId,
         after: SelectionAfter,
+        seed: Option<Box<ThreadMetadata>>,
     ) {
         self.enqueue_navigation(
             server,
-            NavigationIntent::Resume(ResumeStage::OverviewAdmitted { thread_id, after }),
+            NavigationIntent::Resume(ResumeStage::OverviewAdmitted {
+                thread_id,
+                after,
+                seed,
+            }),
         );
     }
 
@@ -130,9 +136,10 @@ impl App {
         server: &mut AppServerSession,
         operation: PendingNavigation,
         thread_id: ThreadId,
-        thread: api::Thread,
+        metadata: ThreadMetadata,
         after: SelectionAfter,
     ) -> Result<AppRunControl> {
+        let thread = &metadata.thread;
         if thread.id != thread_id.to_string() {
             self.add_agents_overview_error(
                 "The task read returned a different conversation; no attachment was attempted."
@@ -142,7 +149,7 @@ impl App {
         }
         if thread.attached_to_thread_id.is_some() {
             let Some(parent) = self
-                .saved_side_parent(&thread, thread_id)
+                .saved_side_parent(thread, thread_id)
                 .filter(|_| matches!(after, SelectionAfter::SelectOnly))
             else {
                 self.add_agents_overview_error(
@@ -185,7 +192,7 @@ impl App {
                     basis,
                     history_cwd,
                     ResumeSource::Overview {
-                        thread: Box::new(thread),
+                        metadata: Box::new(metadata),
                         after,
                     },
                 )
@@ -203,7 +210,7 @@ impl App {
             operation,
             target,
             ResumeSource::Overview {
-                thread: Box::new(thread),
+                metadata: Box::new(metadata),
                 after,
             },
             plan,
@@ -294,12 +301,7 @@ impl App {
             started,
             presentation,
         } = ready;
-        let ResumePurpose::Overview {
-            thread: _,
-            baseline,
-            after,
-        } = context.purpose
-        else {
+        let ResumePurpose::Overview { baseline, after } = context.purpose else {
             unreachable!("overview commit requires its captured settings policy");
         };
         let thread_id = started.session.thread_id;

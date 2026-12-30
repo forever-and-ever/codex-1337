@@ -159,8 +159,9 @@ pub(super) async fn guardian_review_session_config_for_route(
             );
             (model, info, managed)
         }
-        super::reviewer_route::ReviewerRoute::ChatgptAutoReview { .. } => {
-            let (model, info) = route.resolve_chatgpt_model(context).await?;
+        super::reviewer_route::ReviewerRoute::ChatgptAutoReview { .. }
+        | super::reviewer_route::ReviewerRoute::ClaudeAutoReview(_) => {
+            let (model, info) = route.resolve_borrowed_model(context).await?;
             (model, info, None)
         }
     };
@@ -272,6 +273,13 @@ impl ReviewInput {
         deadline: ReviewDeadline,
         cancellation: &CancellationToken,
     ) -> Result<GuardianAssessment, GuardianReviewError> {
+        if !codex_http_client::disclosure::allows(
+            codex_http_client::disclosure::Channel::BackgroundReview,
+        ) {
+            return Err(GuardianReviewError::prompt_build(anyhow::anyhow!(
+                "Recorded reviews are disabled for this installation"
+            )));
+        }
         let review = async {
             let (pool, config) = select_synchronous_reviewer(
                 &self.session,

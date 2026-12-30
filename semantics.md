@@ -68,8 +68,9 @@ listener but cannot select or replace the public endpoint. It has no other
 ingress, personal login, host services, desktop, or outside network. Every
 descendant inherits the limit, even after approval or a permission change.
 
-A controller admits only configured installations, never local work. A
-local socket and a pinned SSH relay identify the same installation only
+A controller admits only configured installations, never local work or
+direct provider requests. A local socket and a pinned SSH relay identify
+the same installation only
 when the operator's registry says so. Each
 installation has one durable opaque address and a distinct authorization.
 Labels are for display. A combined search is local: no installation receives
@@ -135,13 +136,38 @@ policy. A shared operator login store is not itself a capability. Workers
 receive only access grants for admitted providers, never the operator's
 refresh tokens. Renewal must preserve the provider and account binding.
 Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
-delegation in this first profile. Do not turn ambient UI work into fresh
-model threads: rename is manual; background summaries are off.
-No background review may score or approve
-an action when review is forbidden, even under a catalog override.
-Changing a conversation's settings cannot change the installation policy.
-Local naming and an unavailable reviewer are preferable to borrowing
-another provider. No refusal authorizes an action or a new charge.
+delegation. Rename is manual; background summaries, scoring and reviewer
+prewarming are off. Changing a conversation's settings cannot change the
+installation policy.
+
+Standalone web search requires a current ChatGPT grant, including when
+called from Claude or OpenRouter. It may send the search operations,
+settings and session metadata with the existing context tail (up to two
+user text messages and 1,000 tokens of assistant and agent text) to the
+ChatGPT search endpoint. No other service inherits that permission.
+
+Only a connected installation whose operator ceiling excludes ChatGPT
+can substitute a direct page reader. An unavailable login is not such a
+ceiling. It needs current authority, live web access and permission for
+the exact destinations. One operation may send up to four public GETs
+without interactive approval. Sites see the requested URL. The reader
+adds no credentials, history or cookies and never follows redirects or
+loads subresources. Reading a retained page by ID never accesses the network;
+unknown or evicted IDs cannot select a different page.
+
+Synchronous automatic approval authorizes sending the proposed action and
+its review context to the first available reviewer in this order: ChatGPT,
+Claude subscription, human. Each model must have a current grant in the
+originating installation. The issuing provider keeps its account; another
+provider must use its own selected account. Encrypted calls stay with their
+issuer. Unavailability can advance the order; a verdict, cancellation,
+stale authorization or expired deadline cannot. If policy requires a model
+review, a human cannot replace it. No failure constitutes approval.
+
+An unnamed farm may use its task text alone for a short name. Prefer
+ChatGPT, then Claude, then a local name. This grants no authority to
+name ordinary chats, to search or to send history to a naming model.
+An explicit name bypasses naming inference.
 
 The disconnected rehearsal admits only its local receipt service with
 synthetic credentials. Deployment must distinguish it from a connected
@@ -160,6 +186,16 @@ projection unchanged. A land override wins over a common default; neither
 changes provider admission. A worker cannot write back to the profile,
 the common defaults or another land. History and drafts are not settings.
 
+Subscription defaults travel with grants, not the common settings layer.
+One explicit account selection on the local controller chooses that
+provider's default for all eligible local lands. Only the confirmed human
+selection may update it. A worker, a remote server, first send, resume,
+grant renewal or provider failure cannot make that choice. Project it
+only into grants for that provider and account. An absent selection
+inherits the operator's active login or sole account; never guess among
+multiple accounts. An unavailable selection binds no new payer. Existing
+bindings, including an open draft's, survive a change of default.
+
 ## Permission choices
 
 Permission precedence belongs to a thread, not a window or its place in
@@ -168,7 +204,8 @@ An accepted launch choice or explicit settings edit selects, even if its
 value equals the current default. An ordinary turn, a model change and a
 reconnection are not choices.
 
-Launch defaults apply only to an inheriting thread. Selection survives
+The land owns the launch default. It applies only to an inheriting thread.
+An admitted turn retains its execution permissions. Selection survives
 checkpoints, unload and resume. An older checkpoint with unknown origin
 keeps its saved policy. An in-chat edit can replace a selection. All of
 these choices remain subject to the executing server's constraints. A
@@ -398,8 +435,9 @@ choice checked on that same connection can open a draft there. A cancelled
 lookup or a response from a former connection cannot change the selection.
 
 Each backend remembers the setup of the last new interactive chat whose
-first submission it accepted, and a payer per provider. That acceptance
-updates both; explicit account selection updates only that provider's payer.
+first submission it accepted. Outside managed lands, it also remembers
+a payer per provider. That acceptance updates both; explicit account
+selection updates only that provider's payer.
 No other draft or conversation activity updates these preferences. New
 drafts use these choices in the absence of explicit launch settings, subject
 to policy. A later preference change cannot retarget an open draft.
@@ -551,9 +589,10 @@ transcript after review suppression and question pairing:
 
 - A visible prompt (including a steer) or question exchange is a boundary.
 - A witnessed final reply is an answer. Other assistant messages are speech.
+- A farm or permission receipt is visible without breaking the turn.
 - Everything else is work.
 
-Dialogue retains boundaries, answers and precisely the speech with no
+Dialogue retains receipts, boundaries, answers and precisely the speech with no
 answer before the next boundary. A running or interrupted turn need not
 have an answer. Preserve order and multiplicity. Rendering dialogue from
 pages must give the same result as hiding work in the ordinary transcript.

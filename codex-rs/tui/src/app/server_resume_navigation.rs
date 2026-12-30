@@ -44,6 +44,7 @@ use crate::app_server_session::session_preparation::PreparedView;
 use crate::app_server_session::session_preparation::RequestPolicy;
 use crate::app_server_session::session_preparation::ResumePreparation;
 use crate::app_server_session::session_preparation::SubscriptionCustody;
+use crate::app_server_session::session_preparation::ThreadMetadata;
 use crate::app_server_session::session_preparation::ViewPreparation;
 use crate::app_server_session::session_preparation::{self as preparation};
 use crate::chatwidget::ThreadInputStateRestoreMode;
@@ -74,6 +75,7 @@ pub(super) struct ResumeContext {
     config: Config,
     settings: LocalSettings,
     purpose: ResumePurpose,
+    metadata: Option<Box<ThreadMetadata>>,
     startup_bootstrap: Option<Arc<AppServerBootstrap>>,
     preset: Option<ResumePreset>,
 }
@@ -87,9 +89,9 @@ enum ResumePreset {
 #[derive(Clone)]
 pub(super) enum ResumeSource {
     Explicit,
-    History(HistoryAction),
+    History(HistoryAction, Box<ThreadMetadata>),
     Overview {
-        thread: Box<api::Thread>,
+        metadata: Box<ThreadMetadata>,
         after: SelectionAfter,
     },
 }
@@ -99,7 +101,6 @@ pub(super) enum ResumePurpose {
     Explicit,
     History(HistoryAction),
     Overview {
-        thread: Box<api::Thread>,
         baseline: Box<OverviewBaseline>,
         after: SelectionAfter,
     },
@@ -123,15 +124,17 @@ impl OverviewBaseline {
 }
 
 impl ResumePurpose {
-    fn from_source(source: ResumeSource, config: &Config) -> Self {
+    fn from_source(source: ResumeSource, config: &Config) -> (Self, Option<Box<ThreadMetadata>>) {
         match source {
-            ResumeSource::Explicit => Self::Explicit,
-            ResumeSource::History(action) => Self::History(action),
-            ResumeSource::Overview { thread, after } => Self::Overview {
-                thread,
-                after,
-                baseline: Box::new(OverviewBaseline::capture(config)),
-            },
+            ResumeSource::Explicit => (Self::Explicit, None),
+            ResumeSource::History(action, metadata) => (Self::History(action), Some(metadata)),
+            ResumeSource::Overview { metadata, after } => (
+                Self::Overview {
+                    after,
+                    baseline: Box::new(OverviewBaseline::capture(config)),
+                },
+                Some(metadata),
+            ),
         }
     }
 }
@@ -205,10 +208,12 @@ pub(super) enum ResumeStage {
     OverviewAdmitted {
         thread_id: ThreadId,
         after: SelectionAfter,
+        seed: Option<Box<ThreadMetadata>>,
     },
     OverviewConfig {
         thread_id: ThreadId,
         after: SelectionAfter,
+        seed: Option<Box<ThreadMetadata>>,
     },
     OverviewMetadata {
         thread_id: ThreadId,
@@ -310,7 +315,7 @@ impl ResumeReceipt {
 enum ResumeOutcome {
     Refreshed(Result<Box<(Config, LocalSettings)>>),
     Rebuilt(Result<Box<(Config, LocalSettings)>>),
-    Thread(Result<api::Thread>),
+    Thread(Result<ThreadMetadata>),
     Project(Result<Option<RemoteProjectTrust>>),
     Rechecked(Result<api::Thread>),
     Hooks(Result<HooksListEntry, String>),
@@ -327,7 +332,7 @@ enum ResumeOutcome {
 enum ResumeEffect {
     Refresh(Box<navigation_config::ConfigRebuild>),
     Rebuild(Box<navigation_config::ConfigRebuild>),
-    Thread(ThreadId),
+    Thread(crate::backend_id::BackendId, ThreadId),
     Project {
         cwd: PathBuf,
         host: ProjectTrustHost,
@@ -348,6 +353,7 @@ struct StartupBootstrapInput {
     session: AppServerSession,
     config: Config,
     thread_id: ThreadId,
+    selected: Option<api::Thread>,
 }
 
 impl App {
@@ -415,9 +421,15 @@ impl App {
             NavigationIntent::Resume(ResumeStage::HistoryAdmitted { thread_id, action }) => {
                 ResumeStage::HistoryConfig { thread_id, action }
             }
-            NavigationIntent::Resume(ResumeStage::OverviewAdmitted { thread_id, after }) => {
-                ResumeStage::OverviewConfig { thread_id, after }
-            }
+            NavigationIntent::Resume(ResumeStage::OverviewAdmitted {
+                thread_id,
+                after,
+                seed,
+            }) => ResumeStage::OverviewConfig {
+                thread_id,
+                after,
+                seed,
+            },
             _ => unreachable!("resume dispatch requires admitted target"),
         };
         operation.intent = NavigationIntent::Resume(stage);
@@ -444,9 +456,10 @@ impl App {
                     match effect {
                         ResumeEffect::Refresh(plan) => ResumeOutcome::Refreshed(plan.run().await),
                         ResumeEffect::Rebuild(plan) => ResumeOutcome::Rebuilt(plan.run().await),
-                        ResumeEffect::Thread(thread_id) => ResumeOutcome::Thread(
-                            preparation::read_thread(
+                        ResumeEffect::Thread(backend, thread_id) => ResumeOutcome::Thread(
+                            preparation::read_thread_with_receipt(
                                 RequestPolicy::Interactive,
+                                backend,
                                 &handle,
                                 thread_id,
                             )
@@ -482,11 +495,27 @@ impl App {
                                 mut session,
                                 config,
                                 thread_id,
+                                selected,
                             } = *input;
                             ResumeOutcome::StartupBootstrap(
                                 tokio::time::timeout(
                                     ACK_TIMEOUT,
-                                    session.bootstrap_for_thread(&config, Some(thread_id)),
+                                    Box::pin(async {
+                                        match selected {
+                                            Some(thread) => {
+                                                session
+                                                    .bootstrap_saved_thread(
+                                                        &config, thread_id, thread,
+                                                    )
+                                                    .await
+                                            }
+                                            None => {
+                                                session
+                                                    .bootstrap_for_thread(&config, Some(thread_id))
+                                                    .await
+                                            }
+                                        }
+                                    }),
                                 )
                                 .await
                                 .map_err(|_| {
@@ -728,6 +757,9 @@ impl App {
         operation: &mut PendingNavigation,
         mut context: Box<ResumeContext>,
     ) {
+        // One attachment owns this read and its receipt. Trust decisions may
+        // have waited for the operator, so only reuse it on the direct remote path.
+        let reuse = server.uses_remote_workspace() && server.remote_cwd_override().is_none();
         if matches!(context.purpose, ResumePurpose::History(_))
             && self.startup_history_input.is_some()
             && context.startup_bootstrap.is_none()
@@ -736,6 +768,11 @@ impl App {
                 session: server.request_view(),
                 config: context.config.clone(),
                 thread_id: context.target.thread_id,
+                selected: context
+                    .metadata
+                    .as_ref()
+                    .filter(|_| reuse)
+                    .map(|m| m.thread.clone()),
             };
             operation.intent = NavigationIntent::Resume(ResumeStage::StartupBootstrap(context));
             self.spawn_resume_effect(
@@ -763,7 +800,11 @@ impl App {
             );
             return;
         }
-        let loaded_overview = matches!(&context.purpose, ResumePurpose::Overview { thread, .. } if !matches!(thread.status, api::ThreadStatus::NotLoaded));
+        let loaded_overview = matches!(&context.purpose, ResumePurpose::Overview { .. })
+            && context
+                .metadata
+                .as_ref()
+                .is_some_and(|m| !matches!(m.thread.status, api::ThreadStatus::NotLoaded));
         if let ResumePurpose::Overview { baseline, .. } = &mut context.purpose {
             **baseline = OverviewBaseline::capture(&context.config);
         }
@@ -781,8 +822,11 @@ impl App {
                 .get(&context.target.thread_id)
         {
             let mut started = blank.clone();
-            if let ResumePurpose::Overview { thread, .. } = &context.purpose {
-                started.session.thread_name.clone_from(&thread.name);
+            if let Some(metadata) = &context.metadata {
+                started
+                    .session
+                    .thread_name
+                    .clone_from(&metadata.thread.name);
             }
             operation.intent = NavigationIntent::Resume(ResumeStage::RestoringBlank(context));
             self.spawn_resume_effect(
@@ -809,6 +853,7 @@ impl App {
             context.config.model = None;
             context.config.model_reasoning_effort = None;
         }
+        let selected = context.metadata.take().filter(|_| reuse);
         let prepare = |server: &AppServerSession| {
             if forked {
                 let mode =
@@ -863,18 +908,20 @@ impl App {
                         self.resume_permission_overrides(&context.config),
                     ),
                 };
-                ResumeEffect::Acquire(Box::new(
-                    server
-                        .prepare_resume_thread(
-                            RequestPolicy::Interactive,
-                            &context.settings,
-                            config,
-                            context.target.thread_id,
-                            model,
-                            permissions,
-                        )
-                        .for_lens(self.transcript_view.dialogue_only()),
-                ))
+                let mut plan = server
+                    .prepare_resume_thread(
+                        RequestPolicy::Interactive,
+                        &context.settings,
+                        config,
+                        context.target.thread_id,
+                        model,
+                        permissions,
+                    )
+                    .for_lens(self.transcript_view.dialogue_only());
+                if let Some(metadata) = selected {
+                    plan = plan.with_metadata(*metadata);
+                }
+                ResumeEffect::Acquire(Box::new(plan))
             }
         };
         let effect = match context.startup_bootstrap.as_deref() {
@@ -974,13 +1021,28 @@ impl App {
                 );
             }
             (
-                ResumeStage::OverviewConfig { thread_id, after },
+                ResumeStage::OverviewConfig {
+                    thread_id,
+                    after,
+                    seed,
+                },
                 ResumeOutcome::Refreshed(result),
             ) if matching => {
                 self.apply_navigation_config_refresh(result, "attaching a task");
+                if let Some(metadata) = seed {
+                    return self
+                        .begin_overview_attachment(
+                            tui, server, operation, thread_id, *metadata, after,
+                        )
+                        .await;
+                }
                 operation.intent =
                     NavigationIntent::Resume(ResumeStage::OverviewMetadata { thread_id, after });
-                self.spawn_resume_effect(&mut operation, handle, ResumeEffect::Thread(thread_id));
+                self.spawn_resume_effect(
+                    &mut operation,
+                    handle,
+                    ResumeEffect::Thread(server.backend_id(), thread_id),
+                );
                 self.server_operations.navigation.current = Some(operation);
             }
             (
@@ -997,14 +1059,18 @@ impl App {
                 }
                 operation.intent =
                     NavigationIntent::Resume(ResumeStage::HistoryMetadata { thread_id, action });
-                self.spawn_resume_effect(&mut operation, handle, ResumeEffect::Thread(thread_id));
+                self.spawn_resume_effect(
+                    &mut operation,
+                    handle,
+                    ResumeEffect::Thread(server.backend_id(), thread_id),
+                );
                 self.server_operations.navigation.current = Some(operation);
             }
             (ResumeStage::HistoryMetadata { thread_id, action }, ResumeOutcome::Thread(result))
                 if matching =>
             {
-                let thread = match result {
-                    Ok(thread) if thread.id == thread_id.to_string() => thread,
+                let metadata = match result {
+                    Ok(metadata) if metadata.thread.id == thread_id.to_string() => metadata,
                     Ok(_) => {
                         self.add_agents_overview_error(
                             "The server returned a different saved session; no session was opened."
@@ -1020,9 +1086,10 @@ impl App {
                         return Ok(AppRunControl::Continue);
                     }
                 };
+                let thread = &metadata.thread;
                 if action != HistoryAction::Fork && thread.attached_to_thread_id.is_some() {
                     let Some(parent) = self
-                        .saved_side_parent(&thread, thread_id)
+                        .saved_side_parent(thread, thread_id)
                         .filter(|_| action == HistoryAction::Resume)
                     else {
                         self.add_agents_overview_error(
@@ -1035,7 +1102,11 @@ impl App {
                         thread_id: parent,
                         action: HistoryAction::ResumeParentOf(thread_id),
                     });
-                    self.spawn_resume_effect(&mut operation, handle, ResumeEffect::Thread(parent));
+                    self.spawn_resume_effect(
+                        &mut operation,
+                        handle,
+                        ResumeEffect::Thread(server.backend_id(), parent),
+                    );
                     self.server_operations.navigation.current = Some(operation);
                     return Ok(AppRunControl::Continue);
                 }
@@ -1048,9 +1119,10 @@ impl App {
                     return Ok(AppRunControl::Continue);
                 }
                 let history_cwd = thread.cwd.to_path_buf();
-                let Some(target) =
-                    crate::session_target_from_app_server_thread(server.backend_id(), thread)
-                else {
+                let Some(target) = crate::session_target_from_app_server_thread(
+                    server.backend_id(),
+                    thread.clone(),
+                ) else {
                     return Ok(AppRunControl::Continue);
                 };
                 let basis = match self.capture_resume_cwd_basis(server) {
@@ -1065,7 +1137,7 @@ impl App {
                         target,
                         basis,
                         Some(history_cwd),
-                        ResumeSource::History(action),
+                        ResumeSource::History(action, Box::new(metadata)),
                     )
                     .await;
             }
@@ -1116,7 +1188,7 @@ impl App {
                     self.spawn_resume_effect(
                         &mut operation,
                         handle,
-                        ResumeEffect::Thread(thread_id),
+                        ResumeEffect::Thread(server.backend_id(), thread_id),
                     );
                     self.server_operations.navigation.current = Some(operation);
                 } else {
@@ -1142,7 +1214,7 @@ impl App {
                 ResumeOutcome::Thread(result),
             ) if matching => {
                 let history_cwd = match result {
-                    Ok(thread) => Some(thread.cwd.to_path_buf()),
+                    Ok(metadata) => Some(metadata.thread.cwd.to_path_buf()),
                     Err(error) => {
                         tracing::warn!(%error, "failed to read resume working directory");
                         None
@@ -1159,7 +1231,7 @@ impl App {
                             server,
                             operation,
                             context,
-                            Some(&thread),
+                            Some(&thread.thread),
                         ));
                     }
                     Err(error) => self.add_agents_overview_error(format!(
@@ -1575,7 +1647,7 @@ impl App {
         source: ResumeSource,
     ) -> Result<AppRunControl> {
         let action = match &source {
-            ResumeSource::History(action) => Some(*action),
+            ResumeSource::History(action, _) => Some(*action),
             _ => None,
         };
         let plan = match self
@@ -1607,10 +1679,10 @@ impl App {
             }
         };
         let loaded = match &source {
-            ResumeSource::Overview { thread, .. }
-                if !matches!(thread.status, api::ThreadStatus::NotLoaded) =>
+            ResumeSource::Overview { metadata, .. }
+                if !matches!(metadata.thread.status, api::ThreadStatus::NotLoaded) =>
             {
-                Some(thread.clone())
+                Some(metadata.thread.clone())
             }
             _ => None,
         };
@@ -1620,7 +1692,7 @@ impl App {
         {
             return AppRunControl::Continue;
         }
-        let preset = if matches!(&source, ResumeSource::History(HistoryAction::Resume)) {
+        let preset = if matches!(&source, ResumeSource::History(HistoryAction::Resume, _)) {
             self.startup_history_input
                 .as_ref()
                 .and_then(|input| input.resume_preset.clone())
@@ -1628,12 +1700,13 @@ impl App {
         } else {
             None
         };
-        let purpose = ResumePurpose::from_source(source, &config);
+        let (purpose, metadata) = ResumePurpose::from_source(source, &config);
         let context = Box::new(ResumeContext {
             target,
             config,
             settings,
             purpose,
+            metadata,
             startup_bootstrap: None,
             preset,
         });
@@ -1649,7 +1722,7 @@ impl App {
             self.spawn_resume_effect(
                 &mut operation,
                 server.request_handle(),
-                ResumeEffect::Thread(thread_id),
+                ResumeEffect::Thread(server.backend_id(), thread_id),
             );
             self.server_operations.navigation.current = Some(operation);
             AppRunControl::Continue

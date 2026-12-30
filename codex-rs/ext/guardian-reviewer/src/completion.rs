@@ -92,9 +92,14 @@ pub fn complete_review(
         GuardianReviewOutcome::Error(error) => {
             analytics.failure_reason = Some(error.failure_reason());
             match error {
-                GuardianReviewError::InputBudgetExceeded if !require_guardian => {
-                    let rationale =
-                        format!("Automatic approval review failed: {INPUT_BUDGET_MESSAGE}");
+                GuardianReviewError::InputBudgetExceeded | GuardianReviewError::NoReviewer
+                    if !require_guardian =>
+                {
+                    let rationale = if matches!(error, GuardianReviewError::NoReviewer) {
+                        "No automatic reviewer available. Please review this action.".to_owned()
+                    } else {
+                        format!("Automatic approval review failed: {INPUT_BUDGET_MESSAGE}")
+                    };
                     analytics.decision = GuardianReviewDecision::Aborted;
                     analytics.terminal_status = GuardianReviewTerminalStatus::Aborted;
                     if let Some(event) = event.as_mut() {
@@ -140,11 +145,13 @@ pub fn complete_review(
                     };
                 }
                 GuardianReviewError::StaleAuthorization
+                | GuardianReviewError::NoReviewer
                 | GuardianReviewError::InputBudgetExceeded
                 | GuardianReviewError::PromptBuild { .. }
                 | GuardianReviewError::Session { .. }
                 | GuardianReviewError::Parse { .. } => {
                     let message = match &error {
+                        GuardianReviewError::NoReviewer => "no automatic reviewer available",
                         GuardianReviewError::InputBudgetExceeded => INPUT_BUDGET_MESSAGE,
                         GuardianReviewError::StaleAuthorization => {
                             "authorization changed before approval could be applied"

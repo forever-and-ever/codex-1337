@@ -55,6 +55,11 @@ pub fn install_offline() -> Result<(), NetworkPolicyDenied> {
     Authority::Fixed(Installation::Offline).install()
 }
 
+/// The terminal speaks to its enrolled backends, never to a provider or recorder.
+pub fn install_controller() -> Result<(), NetworkPolicyDenied> {
+    Authority::Fixed(Installation::Connected(std::collections::BTreeMap::new())).install()
+}
+
 /// Fixed enrollment for a process-lifetime rehearsal.
 pub fn install_connected(bytes: &[u8]) -> Result<(), NetworkPolicyDenied> {
     Authority::Fixed(Installation::parse(bytes)?).install()
@@ -100,6 +105,16 @@ pub fn allows(channel: Channel) -> bool {
     })
 }
 
+/// Selection is by installation policy, never a transient search failure.
+pub fn direct_reader() -> bool {
+    let Some(authority @ Authority::Published { ceiling, .. }) = INSTALLATION.get() else {
+        return false;
+    };
+    authority
+        .read()
+        .is_ok_and(|live| ceiling.reader(live.envelope()))
+}
+
 fn route(url: &Url) -> Result<Channel, NetworkPolicyDenied> {
     if url.as_str() == "ws://127.0.0.1:16328/v1/responses" {
         return Ok(Channel::RecorderStream);
@@ -127,6 +142,9 @@ fn route(url: &Url) -> Result<Channel, NetworkPolicyDenied> {
             | "/backend-api/wham/usage",
             _,
         ) => Ok(Channel::ChatgptBootstrap),
+        ("https", Some("chatgpt.com"), "/backend-api/codex/alpha/search", None) => {
+            Ok(Channel::ChatgptSearch)
+        }
         ("https", Some("api.anthropic.com"), "/v1/messages", None) => Ok(Channel::ClaudeMessages),
         ("https", Some("api.anthropic.com"), "/v1/models", _)
         | ("https", Some("api.anthropic.com"), "/api/oauth/usage", None) => {
@@ -263,13 +281,16 @@ impl Http {
         let binding = Binding::new(policy, request.url(), request.headers())?;
         match (binding.channel, request.method()) {
             (
-                Channel::ChatgptResponses | Channel::RouterResponses | Channel::ClaudeMessages,
+                Channel::ChatgptResponses
+                | Channel::ChatgptSearch
+                | Channel::RouterResponses
+                | Channel::ClaudeMessages,
                 &Method::POST,
-            )
-            | (
+            ) => {}
+            (
                 Channel::ChatgptBootstrap | Channel::RouterCatalog | Channel::ClaudeBootstrap,
                 &Method::GET,
-            ) => {}
+            ) if request.body().is_none() => {}
             _ => return Err(Destination),
         }
         binding.commit(binding.prepare(request)?, permit).map(Self)

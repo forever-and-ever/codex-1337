@@ -23,32 +23,43 @@ pub(crate) fn title(mut line: Line<'static>) -> Line<'static> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct NotificationCell(PrefixedWrappedHistoryCell);
+pub(crate) struct NotificationCell {
+    content: PrefixedWrappedHistoryCell,
+    receipt: bool,
+}
 
 impl NotificationCell {
     pub(crate) fn new(message: Line<'static>) -> Self {
-        Self(PrefixedWrappedHistoryCell::new(
-            title(message),
-            Line::from(marker()),
-            "  ",
-        ))
+        Self {
+            content: PrefixedWrappedHistoryCell::new(title(message), Line::from(marker()), "  "),
+            receipt: false,
+        }
+    }
+
+    pub(crate) fn into_receipt(mut self) -> Self {
+        self.receipt = true;
+        self
+    }
+
+    pub(crate) fn is_receipt(&self) -> bool {
+        self.receipt
     }
 }
 
 impl HistoryCell for NotificationCell {
     fn display_lines(&self, width: u16) -> Vec<Line<'static>> {
-        self.0.display_lines(width)
+        self.content.display_lines(width)
     }
 
     fn display_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.0.display_hyperlink_lines(width)
+        self.content.display_hyperlink_lines(width)
     }
 
     fn transcript_hyperlink_lines(&self, width: u16) -> Vec<HyperlinkLine> {
-        self.0.transcript_hyperlink_lines(width)
+        self.content.transcript_hyperlink_lines(width)
     }
 
     fn raw_lines(&self) -> Vec<Line<'static>> {
-        crate::render::line_utils::prefix_lines(self.0.raw_lines(), marker(), "  ".into())
+        crate::render::line_utils::prefix_lines(self.content.raw_lines(), marker(), "  ".into())
     }
 }

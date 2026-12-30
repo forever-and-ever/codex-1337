@@ -8,22 +8,30 @@ use std::time::Duration;
 pub async fn read_account_preferences(
     codex_home: &Path,
 ) -> std::io::Result<Option<crate::config_toml::WranglerConfig>> {
+    let project = |prefs: Option<crate::config_toml::WranglerConfig>| {
+        if codex_http_client::disclosure::grant_directory().is_some() {
+            crate::loader::land_preferences::with_grants(prefs.unwrap_or_default()).map(Some)
+        } else {
+            Ok(prefs)
+        }
+    };
     let text = match tokio::fs::read_to_string(codex_home.join(crate::CONFIG_TOML_FILE)).await {
         Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return project(None),
         Err(error) => return Err(error),
     };
     let mut config: toml::Table = toml::from_str(&text).map_err(|_| {
         std::io::Error::other("Cannot read account preferences: invalid config.toml")
     })?;
-    config
+    let prefs = config
         .remove("wrangler")
         .map(|value| {
             value
                 .try_into()
                 .map_err(|_| std::io::Error::other("Invalid [wrangler] account preferences"))
         })
-        .transpose()
+        .transpose()?;
+    project(prefs)
 }
 
 pub fn account_nickname(input: &str) -> std::io::Result<&str> {

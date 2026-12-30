@@ -22,7 +22,6 @@ use codex_history::RetainedUserMessage;
 use codex_history::UserInputOrigin;
 use codex_protocol::AgentPath;
 use codex_protocol::error::CodexErr;
-use codex_protocol::protocol::MultiAgentVersion;
 use codex_protocol::protocol::SessionSource;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::user_input::UserInput;
@@ -243,6 +242,11 @@ impl CodexThread {
             let (turn, fork_history) = {
                 let _boundary = thread_settings::acquire_persistence_lock(&self.session).await;
                 let turn = Box::pin(self.session.new_inject_items_context()).await;
+                if !turn.multi_agent_version.uses_v2_runtime() {
+                    return Err(CodexErr::InvalidRequest(
+                        "Enable features.multi_agent_v2 on this backend, then unload and resume the chat".to_owned(),
+                    ));
+                }
                 self.flush_rollout()
                     .await
                     .map_err(|error| CodexErr::Fatal(format!("could not flush parent: {error}")))?;
@@ -270,11 +274,6 @@ impl CodexThread {
                 };
                 (turn, history)
             };
-            if turn.multi_agent_version != MultiAgentVersion::V2 {
-                return Err(CodexErr::InvalidRequest(
-                    "farm requires multi-agent v2".to_owned(),
-                ));
-            }
             if turn.config.ephemeral || self.session.live_thread().is_none() {
                 return Err(CodexErr::InvalidRequest(
                     "farm requires a persistent parent conversation".to_owned(),

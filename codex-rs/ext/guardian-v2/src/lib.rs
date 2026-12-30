@@ -19,8 +19,9 @@ pub fn install(
     auth_manager: Arc<AuthManager>,
     thread_manager: Weak<ThreadManager>,
 ) {
-    if codex_http_client::disclosure::allows(codex_http_client::disclosure::Channel::ChatgptReview)
-    {
+    if codex_http_client::disclosure::allows(
+        codex_http_client::disclosure::Channel::BackgroundReview,
+    ) {
         async_scorer::install(registry, auth_manager, thread_manager.clone());
     }
     install_reviewer(registry, thread_manager);

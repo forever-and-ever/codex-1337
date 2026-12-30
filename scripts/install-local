@@ -12,14 +12,15 @@ root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 # `codex-staging` launcher, sharing configuration, credentials and sessions.
 check=no
 case "$#:${1:-}" in
-    0:)
-        [ ! -e /etc/codex-land-scope.json ] || die 'use --land-bundle; desktop activation requires approval'
-        channel=production ;;
+    0:) channel=production ;;
     1:--staging) channel=staging ;;
     1:--land-bundle) channel=lands ;;
     1:--check) channel=production; check=yes ;;
     *) die 'expected no arguments, --check, --staging or --land-bundle' ;;
 esac
+if [ -e /etc/codex-land-scope.json ] && [ "$check" != yes ] && [ "$channel" != lands ]; then
+    die 'use --land-bundle; desktop activation requires approval'
+fi
 [ "$check" = yes ] || [ -z "$(git -C "$root" status --porcelain)" ] || die 'source checkout is dirty'
 
 # rustup selects the workspace toolchain by cwd, not Cargo's --manifest-path.
@@ -86,8 +87,10 @@ if [ "$channel" = lands ]; then
     set -- "$@" codex-land codex-land-server codex-land-grants
 fi
 
-install -d -m755 "$distribution_root" "$install_root/bin" \
-    "$install_root/share/zsh/site-functions"
+install -d -m755 "$distribution_root"
+if [ "$channel" != lands ]; then
+    install -d -m755 "$install_root/bin" "$install_root/share/zsh/site-functions"
+fi
 
 if [ ! -d "$payload" ]; then
     stage=$(mktemp -d "$distribution_root/.stage.XXXXXX")
@@ -114,6 +117,8 @@ if [ ! -d "$payload" ]; then
     }
     if [ "$channel" = lands ]; then
         verify --lands
+        python3 -B "$root/scripts/lands/grants_trial.py" "$CARGO_TARGET_DIR/local/codex-land-grants"
+        python3 -B "$root/scripts/lands/test_page_reader.py"
     else
         verify
     fi

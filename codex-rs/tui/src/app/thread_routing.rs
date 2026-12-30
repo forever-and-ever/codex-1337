@@ -1258,15 +1258,17 @@ impl App {
                         })
                 })
             {
-                confirmed_profile = self
-                    .pending_server_profiles
-                    .remove(&thread_id)
-                    .map(|pending| pending.selection)
-                    .or_else(|| {
-                        self.agents_overview
-                            .requested_permission_profiles
-                            .remove(&thread_id)
-                    });
+                let pending = self.pending_server_profiles.remove(&thread_id);
+                if let Some(pending) = &pending
+                    && self.chat_widget.thread_id() == Some(thread_id)
+                {
+                    self.show_permission_receipt(&pending.selection.display_label);
+                }
+                confirmed_profile = pending.map(|pending| pending.selection).or_else(|| {
+                    self.agents_overview
+                        .requested_permission_profiles
+                        .remove(&thread_id)
+                });
                 if let Some(selection) = &confirmed_profile {
                     // Confirmation can precede its RPC receipt. Project accepted authority
                     // here too, before that receipt becomes an obsolete no-op.

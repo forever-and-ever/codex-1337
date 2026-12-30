@@ -987,6 +987,12 @@ fn steps_fold_under_one_header_with_their_figures() {
             [] as [FoldTarget; 0]
         );
     }
+    view.toggle_lens(&cells);
+    let shown = crate::transcript_view::tests::text(&crate::transcript_view::tests::render(
+        &mut view, &cells, 104, 24,
+    ));
+    assert!(shown.contains("Farmed to /root/farm_1"), "{shown}");
+    assert!(!shown.contains("Code Mode"), "{shown}");
 }
 
 #[tokio::test]
@@ -1264,6 +1270,9 @@ fn dialogue_mode_keeps_prompts_and_replies() {
         user("opening", "First prompt"),
         message("commentary", "I'll inspect the code."),
         script_block("first-code", None, Some("model output inside code")),
+        Arc::new(
+            crate::history_cell::new_info_event("Permission accepted".into(), None).into_receipt(),
+        ),
         message("answer", "Final answer"),
         notice(),
         user("steer", "Second prompt"),
@@ -1317,6 +1326,7 @@ fn dialogue_mode_keeps_prompts_and_replies() {
     view.toggle_lens(&cells);
     assert!(view.dialogue_only());
     let rendered = crate::transcript_view::tests::text(&paint(&mut view, &cells));
+    assert!(rendered.contains("Permission accepted"), "{rendered}");
     assert_eq!(rendered.matches("User (2/2)").count(), 1, "{rendered}");
     let headers = rendered
         .lines()
@@ -1342,15 +1352,15 @@ fn dialogue_mode_keeps_prompts_and_replies() {
             .any(|line| line.trim().is_empty()),
         "{rendered}"
     );
-    for index in [1, 2, 4, 6, cells.len()] {
+    for index in [1, 2, 5, 7, cells.len()] {
         assert_eq!(view.current_layout(&cells, index).unwrap().row_count(), 0);
     }
-    for index in [0, 3, 5] {
+    for index in [0, 3, 4, 6] {
         assert!(view.current_layout(&cells, index).unwrap().row_count() > 0);
     }
     // Full-content search/copy can still reach hidden evidence.
     assert!(
-        view.entry_layout(&cells, 6, true)
+        view.entry_layout(&cells, 7, true)
             .unwrap()
             .text()
             .contains("Code Mode")

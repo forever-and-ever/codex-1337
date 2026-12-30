@@ -16,6 +16,8 @@ use codex_utils_absolute_path::AbsolutePathBuf;
 use codex_utils_path_uri::PathUri;
 use serde::Deserialize;
 use serde::Serialize;
+use sha2::Digest;
+use sha2::Sha256;
 use std::collections::BTreeMap;
 use std::io;
 use toml::Value;
@@ -84,7 +86,13 @@ struct Defaults {
     include_environment_context: Option<bool>,
     include_environment_context_time: Option<bool>,
     agents: Option<Agents>,
+    features: Option<Features>,
     wrangler: Option<Delegation>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Features {
+    multi_agent_v2: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -114,4 +122,67 @@ pub fn worker_defaults(contents: &str) -> io::Result<String> {
     let defaults: Defaults = toml::from_str(contents)
         .map_err(|_| io::Error::other("invalid worker defaults in operator config.toml"))?;
     toml::to_string(&defaults).map_err(io::Error::other)
+}
+
+/// A controller can express a preference, never issue a credential. The grant
+/// publisher can match it only to an account it already knows independently.
+#[derive(Clone, Copy)]
+pub enum Subscription {
+    Chatgpt,
+    Claude,
+}
+
+impl Subscription {
+    pub fn file(self) -> &'static str {
+        match self {
+            Self::Chatgpt => "chatgpt.choice",
+            Self::Claude => "claude.choice",
+        }
+    }
+
+    pub fn choice(self, id: &str) -> String {
+        let hash = Sha256::new()
+            .chain_update(self.file())
+            .chain_update([0])
+            .chain_update(id);
+        format!("{:x}", hash.finalize())
+    }
+
+    /// No preference inherits the operator's choice. An unavailable preference
+    /// must not silently reassign new work to another payer.
+    pub fn selected<'a>(
+        self,
+        home: &std::path::Path,
+        fallback: Option<String>,
+        accounts: impl Iterator<Item = &'a String>,
+    ) -> io::Result<Option<String>> {
+        let mut accounts = accounts;
+        match std::fs::read_to_string(home.join("preferences").join(self.file())) {
+            Ok(choice) => Ok(accounts.find(|id| self.choice(id) == choice).cloned()),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                if let Some(id) = fallback {
+                    return Ok(accounts.any(|candidate| candidate == &id).then_some(id));
+                }
+                let first = accounts.next();
+                Ok(first.filter(|_| accounts.next().is_none()).cloned())
+            }
+            Err(err) => Err(err),
+        }
+    }
+}
+
+/// The publisher projects a selected Claude account alongside its grant.
+/// A stale worker config must not override it, even when the grant disappears.
+pub fn with_grants(
+    mut prefs: crate::config_toml::WranglerConfig,
+) -> io::Result<crate::config_toml::WranglerConfig> {
+    if let Some(directory) = codex_http_client::disclosure::grant_directory() {
+        prefs.default_claude_account =
+            match std::fs::read_to_string(directory.join("claude/default")) {
+                Ok(id) => Some(id),
+                Err(err) if err.kind() == io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err),
+            };
+    }
+    Ok(prefs)
 }

@@ -18,7 +18,13 @@ const FILE: &str = "new-chat.json";
 
 pub(super) async fn read(home: &Path) -> io::Result<DraftReadResponse> {
     match tokio::fs::read(home.join(FILE)).await {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes)?),
+        Ok(bytes) => {
+            let mut draft: DraftReadResponse = serde_json::from_slice(&bytes)?;
+            if codex_http_client::disclosure::grant_directory().is_some() {
+                draft.accounts.clear();
+            }
+            Ok(draft)
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(DraftReadResponse::default()),
         Err(error) => Err(error),
     }
@@ -30,12 +36,16 @@ pub(super) async fn remember(
     account_id: Option<&str>,
     model: Option<DraftModel>,
 ) -> io::Result<()> {
+    let shared = codex_http_client::disclosure::grant_directory().is_some();
+    if shared && model.is_none() {
+        return Ok(());
+    }
     let lock = codex_config::lock_account_preferences(home).await?;
     let mut next = read(home).await?;
     if let Some(model) = model {
         next.model = Some(model);
     }
-    if let Some(id) = account_id {
+    if let Some(id) = account_id.filter(|_| !shared) {
         next.accounts.insert(provider.to_owned(), id.to_owned());
     } else {
         next.accounts.remove(provider);

@@ -48,7 +48,7 @@ async fn builtin_permission_selection_adopts_server_settings() -> Result<()> {
             .requested_permission_profiles
             .contains_key(&thread_id)
     );
-    insta::assert_snapshot!(next_history_message(&mut events).replace(profile_id, "<PROFILE>"), @"• Permission selection requested: <PROFILE>");
+    insta::assert_snapshot!(next_history_message(&mut events).replace(profile_id, "<PROFILE>"), @"• <PROFILE> applies next turn. Interrupt and send again to switch now.");
     // Another permissions menu and prompt are queued as this selection closes.
     app.chat_widget
         .set_queue_autosend_suppressed(/*suppressed*/ true);

@@ -10,7 +10,7 @@ pub const CODEX_DISPLAY_VERSION: &str = concat!(env!("CARGO_PKG_VERSION"), "-133
 
 pub(crate) fn status_line_version(connection: Option<&RemoteConnectionStatus>) -> String {
     let distribution = Distribution::running();
-    let tui = match distribution.and_then(Distribution::tui_revision) {
+    let tui = match Distribution::running_revision() {
         Some(revision) => format!("tui-{revision}"),
         None => "tui-dev".to_owned(),
     };

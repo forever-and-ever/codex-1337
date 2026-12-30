@@ -328,6 +328,9 @@ pub(crate) async fn account_auth_for_provider(
         Some(id) => source.for_account(&id).await.map(Some).map_err(|error| {
             CodexErr::InvalidRequest(format!("Cannot load conversation account: {error}"))
         }),
+        None if codex_http_client::disclosure::grant_directory().is_some() => Err(
+            CodexErr::InvalidRequest("Select an available ChatGPT login with /account".into()),
+        ),
         None => Ok(None),
     }
 }

@@ -16,6 +16,8 @@ pub enum GuardianReviewOutcome {
 
 #[derive(Debug)]
 pub enum GuardianReviewError {
+    /// No eligible service. Only an optional review may yield to the user.
+    NoReviewer,
     InputBudgetExceeded,
     PromptBuild {
         message: String,
@@ -67,7 +69,7 @@ impl GuardianReviewError {
     pub fn failure_reason(&self) -> GuardianReviewFailureReason {
         match self {
             Self::PromptBuild { .. } => GuardianReviewFailureReason::PromptBuildError,
-            Self::Session { .. } | Self::InputBudgetExceeded => {
+            Self::NoReviewer | Self::Session { .. } | Self::InputBudgetExceeded => {
                 GuardianReviewFailureReason::SessionError
             }
             Self::Parse { .. } => GuardianReviewFailureReason::ParseError,

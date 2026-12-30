@@ -354,21 +354,11 @@ impl AuthStorageBackend for FileAuthStorage {
 
     fn read(&self) -> std::io::Result<Option<AuthDocument>> {
         let auth_file = get_auth_file(&self.codex_home);
-        let mut auth_dot_json = match self.read_document(&auth_file) {
+        let auth_dot_json = match self.read_document(&auth_file) {
             Ok(auth) => auth,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err),
         };
-        if codex_http_client::disclosure::grant_directory().is_some() {
-            match std::fs::read_to_string(self.codex_home.join("land-account")) {
-                Ok(id) => {
-                    // A stale default never retargets an already pinned conversation.
-                    auth_dot_json.activate(&id);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => return Err(error),
-            }
-        }
         Ok(Some(auth_dot_json))
     }
 

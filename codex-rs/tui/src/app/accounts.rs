@@ -20,6 +20,7 @@ use codex_app_server_protocol::ThreadAccountListParams;
 use codex_app_server_protocol::ThreadAccountListResponse;
 use codex_app_server_protocol::ThreadAccountSelectParams;
 use codex_app_server_protocol::ThreadAccountSelectResponse;
+use codex_config::loader::land_preferences::Subscription;
 
 #[derive(Default)]
 pub(super) struct AccountUi {
@@ -37,6 +38,62 @@ pub(super) struct AccountUi {
         Option<ThreadId>,
         codex_app_server_protocol::GetAccountResponse,
     )>,
+}
+
+/// Only a local picker action may change the operator's default. Capture the
+/// destination and choice before dispatch, never from focus on completion.
+struct LoginChoice {
+    subscription: Subscription,
+    fingerprint: String,
+}
+
+impl LoginChoice {
+    fn capture(
+        app: &App,
+        server: &AppServerSession,
+        provider: AccountProvider,
+        account: &str,
+    ) -> Option<Self> {
+        let alias = app.ssh_backends.address(server.backend_id())?;
+        if !codex_app_server_client::land::is_local(alias) {
+            return None;
+        }
+        let subscription = match provider {
+            AccountProvider::Openai => Subscription::Chatgpt,
+            AccountProvider::ClaudeSubscription => Subscription::Claude,
+            // The publisher grants a single operator-selected OpenRouter key.
+            AccountProvider::OpenRouter => return None,
+        };
+        Some(Self {
+            subscription,
+            fingerprint: subscription.choice(account),
+        })
+    }
+
+    async fn confirm(self, response: &mut ThreadAccountSelectResponse) {
+        response.default_saved = match (self.subscription, response.provider) {
+            (Subscription::Chatgpt, AccountProvider::Openai)
+            | (Subscription::Claude, AccountProvider::ClaudeSubscription)
+                if self.subscription.choice(&response.account_id) == self.fingerprint =>
+            {
+                tokio::task::spawn_blocking(move || {
+                    self.save(std::path::Path::new("/operator/preferences"))
+                })
+                .await
+                .is_ok_and(|result| result.is_ok())
+            }
+            _ => false,
+        };
+    }
+
+    fn save(self, preferences: &std::path::Path) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut file = tempfile::NamedTempFile::new_in(preferences)?;
+        file.write_all(self.fingerprint.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist(preferences.join(self.subscription.file()))?;
+        Ok(())
+    }
 }
 
 impl AccountUi {
@@ -563,6 +620,7 @@ impl App {
         let Some(id) = self.chat_widget.begin_draft_lookup() else {
             return;
         };
+        let choice = LoginChoice::capture(self, server, provider, &account_id);
         self.account_ui.change_destination();
         self.request_server(
             server,
@@ -570,7 +628,7 @@ impl App {
             UiRequestKind::Mutation,
             "Selecting account",
             move |handle| async move {
-                handle
+                let mut result = handle
                     .request_typed::<ThreadAccountSelectResponse>(
                         ClientRequest::ThreadAccountSelect {
                             request_id: codex_app_server_protocol::RequestId::String(
@@ -583,7 +641,11 @@ impl App {
                             },
                         },
                     )
-                    .await
+                    .await;
+                if let (Some(choice), Ok(response)) = (choice, &mut result) {
+                    choice.confirm(response).await;
+                }
+                result
             },
             move |app, server, result| {
                 if app.chat_widget.draft_lookup(id).is_none() {
@@ -701,6 +763,7 @@ impl App {
         {
             return;
         }
+        let choice = LoginChoice::capture(self, server, provider, &account_id);
         self.account_ui.selection_request = Some(thread_id);
         if provider == AccountProvider::OpenRouter {
             self.chat_widget
@@ -711,7 +774,7 @@ impl App {
         let handle = server.request_handle();
         let tx = self.app_event_tx.clone();
         tokio::spawn(async move {
-            let result = tokio::time::timeout(
+            let mut result = tokio::time::timeout(
                 Duration::from_secs(/*secs*/ 30),
                 handle.request_typed::<ThreadAccountSelectResponse>(
                     ClientRequest::ThreadAccountSelect {
@@ -735,6 +798,9 @@ impl App {
                     }
                 })
             });
+            if let (Some(choice), Ok(response)) = (choice, &mut result) {
+                choice.confirm(response).await;
+            }
             tx.send(AppEvent::AccountSelectionFinished { thread_id, result });
         });
     }

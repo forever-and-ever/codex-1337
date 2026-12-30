@@ -100,6 +100,14 @@ pub fn active() -> bool {
     ROUTES.get().is_some()
 }
 
+/// Only the desktop's own local installations share its account defaults.
+pub fn is_local(alias: &SshAlias) -> bool {
+    ROUTES
+        .get()
+        .and_then(|routes| routes.0.get(alias))
+        .is_some_and(|entry| matches!(entry.address, Address::Local))
+}
+
 pub fn roster() -> Option<Vec<SshAlias>> {
     Some(ROUTES.get()?.0.keys().cloned().collect())
 }

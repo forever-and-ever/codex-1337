@@ -190,6 +190,18 @@ pub enum StartCredentials {
 }
 
 impl CapturedProvider {
+    pub(crate) fn capture_anthropic(
+        provider: &SharedModelProvider,
+        id: &str,
+    ) -> Result<Self, ProviderCaptureError> {
+        let captured = Self(Arc::new(ExecutionProvider::Claude {
+            provider: provider.for_anthropic_account(id)?,
+            account: id.parse().map_err(std::io::Error::other)?,
+        }));
+        captured.validate()?;
+        Ok(captured)
+    }
+
     /// Admit an explicitly selected Responses provider before auxiliary discovery or execution.
     pub fn capture_responses(provider: SharedModelProvider) -> Result<Self, ProviderCaptureError> {
         if provider.info().adapter != ModelProviderAdapter::OpenaiCompatible {
@@ -508,10 +520,7 @@ impl ModelClient {
                 else {
                     return Err(ProviderCaptureError::AccountRequired);
                 };
-                ExecutionProvider::Claude {
-                    provider: provider.for_anthropic_account(&id)?,
-                    account: id.parse().map_err(std::io::Error::other)?,
-                }
+                return CapturedProvider::capture_anthropic(&provider, &id);
             }
             ModelProviderAdapter::OpenRouter => {
                 let Some(ProviderAccountSelection::OpenRouter { key }) =

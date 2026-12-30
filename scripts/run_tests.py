@@ -341,6 +341,19 @@ def main() -> int:
             private_legacy_runtime.mkdir(mode=0o700)
             legacy_runtime = Path(f"/tmp/codex-daemon-{os.geteuid()}")
             legacy_runtime.mkdir(mode=0o700, exist_ok=True)
+            # The controller projects personal preferences here independently of
+            # CODEX_HOME. Fixtures must not inherit them. Leave policy files alone.
+            preferences: list[str] = []
+            defaults = Path("/etc/codex-land-defaults/config.toml")
+            system = Path("/etc/codex/config.toml")
+            if (
+                system.is_symlink()
+                and system.readlink() == defaults
+                and defaults.is_file()
+            ):
+                blank = Path(scratch) / "preferences.toml"
+                blank.touch()
+                preferences = ["--ro-bind", str(blank), str(defaults)]
             # Tests must not reach the live runtime directories, where the daemon and
             # reload host keep their sockets; each run gets private ones.
             commands[-1] = [
@@ -354,6 +367,7 @@ def main() -> int:
                 "--bind",
                 str(private_legacy_runtime),
                 str(legacy_runtime),
+                *preferences,
                 "--die-with-parent",
                 "--",
                 *commands[-1],

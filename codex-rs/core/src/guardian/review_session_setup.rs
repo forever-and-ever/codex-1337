@@ -459,6 +459,12 @@ pub async fn prepare_review_prewarm(
     parent: &crate::CodexThread,
     retrieval: ReviewRetrieval,
 ) -> anyhow::Result<PreparedGuardianContext> {
+    anyhow::ensure!(
+        codex_http_client::disclosure::allows(
+            codex_http_client::disclosure::Channel::BackgroundReview
+        ),
+        "Background review is disabled for this installation"
+    );
     let turn = parent
         .session
         .new_startup_prewarm_turn_with_sub_id(crate::session::INITIAL_SUBMIT_ID.to_owned())

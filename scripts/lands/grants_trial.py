@@ -78,6 +78,13 @@ def trial(binary: Path, root: Path) -> None:
     unrelated = runtime / general / "generation-unrelated"
     unrelated.mkdir(parents=True)
     before = None
+    preferences = home / "preferences"
+    preferences.mkdir()
+    # One operator selection, two eligible audiences. Losing that login
+    # leaves the other available without billing it implicitly.
+    (preferences / "chatgpt.choice").write_text(
+        hashlib.sha256(b"chatgpt.choice\x00second:workspace").hexdigest()
+    )
     for revision in [1, 2]:
         auth = chat("primary", revision)
         if revision == 1:
@@ -108,9 +115,26 @@ def trial(binary: Path, root: Path) -> None:
                 for p in files
             )
             assert (path / "auth.json").exists() == scope["chatgpt"]
+            if scope["chatgpt"]:
+                document = json.loads((path / "auth.json").read_text())
+                assert set(document["wrangler_accounts"]) == {"primary:workspace"}
+                if revision == 1:
+                    second = auth["wrangler_accounts"]["second:workspace"]
+                    assert (
+                        document["tokens"]["access_token"]
+                        == second["tokens"]["access_token"]
+                    )
+                else:
+                    assert "tokens" not in document
             assert (path / "claude" / account.name).exists() == (
                 scope["claude"] and revision == 1
             )
+            default = path / "claude/default"
+            if scope["claude"] and revision == 1:
+                assert default.read_text() == identity
+            else:
+                assert not default.exists()
+            assert not list(path.rglob("*.choice"))
             assert (path / "router").read_text() == "sk-or-fixture"
             grants = json.loads((path / "enrollment.json").read_text())["credentials"]
             for grant in grants:

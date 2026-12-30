@@ -77,6 +77,7 @@ REQUIRED = {
         "disclosure::Attempt::commit",
         "disclosure::Envelope::admits",
         "disclosure::Envelope::prepare",
+        "disclosure::Envelope::reader",
         "disclosure::Envelope::restrict",
         "disclosure::connected",
         "disclosure::offline",

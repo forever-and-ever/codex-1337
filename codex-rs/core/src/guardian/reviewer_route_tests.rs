@@ -126,6 +126,7 @@ async fn claude_subscription_review_spawns_chatgpt_reviewer_with_saved_account()
         .models
         .remove(0);
     catalog_model.slug = "codex-auto-review".into();
+    catalog_model.visibility = codex_protocol::openai_models::ModelVisibility::Hide;
     catalog_model.auto_review_model_override = None;
     Mock::given(method("GET"))
         .and(path("/v1/models"))
@@ -162,7 +163,8 @@ async fn claude_subscription_review_spawns_chatgpt_reviewer_with_saved_account()
         assert!(matches!(
             Box::pin(crate::chatgpt_delegate::borrow_chatgpt(
                 &session,
-                &context.turn().config
+                &context.turn().config,
+                crate::chatgpt_delegate::Purpose::Search,
             ))
             .await,
             Err(crate::chatgpt_delegate::ChatgptDelegateError::DisclosureDenied)
@@ -288,7 +290,7 @@ async fn route_failure_quarantines_and_falls_back_only_with_remaining_time() {
                             retry_at: None,
                         })
                     }
-                    ReviewerRoute::Unavailable(_) => {
+                    ReviewerRoute::Unavailable(_) | ReviewerRoute::ClaudeAutoReview(_) => {
                         unreachable!("Claude test cannot require an OpenRouter login")
                     }
                     ReviewerRoute::ParentProvider => {
@@ -322,7 +324,12 @@ async fn route_failure_quarantines_and_falls_back_only_with_remaining_time() {
         let until = *quarantine.accounts.lock().await.get(&account_id).unwrap();
         assert!(until >= before + Duration::from_hours(/*hours*/ 1));
         assert!(until <= after + Duration::from_hours(/*hours*/ 1));
-        assert_eq!(*route.lock().await, ReviewerRoute::ParentProvider);
+        let expected = if time_remains {
+            ReviewerRoute::ParentProvider
+        } else {
+            chosen.clone()
+        };
+        assert_eq!(*route.lock().await, expected);
         assert_eq!(
             quarantine.warned.lock().await.contains(&session.thread_id),
             time_remains

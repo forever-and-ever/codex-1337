@@ -1,5 +1,6 @@
 //! The operator's timer is the only renewal owner. Workers see a read-only
 //! projection in a private mount, never the refresh store or another audience.
+use codex_config::loader::land_preferences::Subscription;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
@@ -41,6 +42,7 @@ struct Pool {
     chatgpt: Option<Value>,
     workspaces: BTreeMap<String, (String, i64)>,
     claude: BTreeMap<String, Value>,
+    default_claude: Option<String>,
     router: Option<String>,
 }
 
@@ -93,24 +95,41 @@ impl Pool {
                     "tokens":{"account_id":workspace,"id_token":token,"access_token":token,"refresh_token":""}
                 }));
             }
-            if let Some(mut selected) = active.and_then(|id| logins.remove(&id)) {
-                selected["wrangler_accounts"] = serde_json::to_value(logins)?;
-                pool.chatgpt = Some(selected);
-            } else {
-                pool.workspaces.clear();
+            if !logins.is_empty() {
+                let selected = Subscription::Chatgpt.selected(home, active, logins.keys())?;
+                let mut document = selected
+                    .and_then(|id| logins.remove(&id))
+                    .unwrap_or_else(|| json!({}));
+                document["wrangler_accounts"] = serde_json::to_value(logins)?;
+                pool.chatgpt = Some(document);
             }
         }
         let mut seen: BTreeSet<_> = pool.workspaces.keys().cloned().collect();
         if policy.installations.values().any(|scope| scope.claude) {
             let store = anthropic::AccountStore::new(home.to_owned());
             let manager = anthropic::AuthManager::new(store.clone(), &factory)?;
-            for info in store.list()? {
+            let accounts = store.list()?;
+            let ids: Vec<_> = accounts
+                .iter()
+                .map(|info| info.identity.id().to_string())
+                .collect();
+            let default = codex_config::read_account_preferences(home)
+                .await?
+                .and_then(|prefs| prefs.default_claude_account);
+            let selected = Subscription::Claude.selected(home, default, ids.iter())?;
+            for info in accounts {
                 let id = info.identity.id();
                 let Ok(grant) = manager.pin(id.clone()).credentials().await else {
                     continue;
                 };
                 let token = grant.access_token();
                 ensure!(grant.account_id() == &id && seen.insert(digest(token)));
+                if selected
+                    .as_ref()
+                    .is_some_and(|account| account == &id.to_string())
+                {
+                    pool.default_claude.clone_from(&selected);
+                }
                 pool.claude.insert(
                     format!("{id}.json"),
                     json!({
@@ -171,6 +190,9 @@ impl Pool {
                     .context("Missing bearer")?;
                 put(&accounts, name, &serde_json::to_vec(record)?)?;
                 credentials.push(json!({"kind":"claude","sha256":digest(token),"expires_at":record["grant"]["expires_at"]}));
+            }
+            if let Some(id) = &self.default_claude {
+                put(&accounts, "default", id.as_bytes())?;
             }
             fs::set_permissions(accounts, fs::Permissions::from_mode(0o755))?;
         }

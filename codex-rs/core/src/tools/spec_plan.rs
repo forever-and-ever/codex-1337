@@ -1492,6 +1492,13 @@ fn add_core_tool_sources(context: &CoreToolPlanContext<'_>, registry: &mut ToolR
     let tool_mode = effective_tool_mode(context.turn_context, context.model_info);
     let pins_nested_only = tool_mode == ToolMode::CodeModeOnly && exec_enabled(tool_mode, registry);
     super::handlers::pins::register(registry, pins_nested_only);
+    if super::handlers::public_page::available(context.turn_context) {
+        use super::handlers::public_page::Reader;
+        for handler in [Reader::Open, Reader::Read] {
+            let exposure = context.exposure_when_discoverable(registry, &handler.tool_name());
+            registry.add_with_exposure(handler, exposure);
+        }
+    }
     add_shell_tools(context, registry);
     add_mcp_resource_tools(context, registry);
     add_core_utility_tools(context, registry, id_only_context);

@@ -1,3 +1,4 @@
+use super::Channel;
 use super::Http;
 use super::Installation;
 use super::NetworkPolicyDenied;
@@ -24,6 +25,29 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
     let all = enroll(json!([direct, relay, subscription])).unwrap();
     let both = enroll(json!([direct, relay])).unwrap();
     let relay_only = enroll(json!([relay])).unwrap();
+    let claude_only = enroll(json!([subscription])).unwrap();
+    for (policy, oai, claude) in [
+        (&all, true, true),
+        (&both, true, false),
+        (&relay_only, false, false),
+        (&claude_only, false, true),
+        (&Installation::Offline, false, false),
+    ] {
+        let envelope = policy.envelope();
+        assert_eq!(envelope.admits(Channel::ChatgptSearch), oai);
+        assert_eq!(envelope.admits(Channel::ChatgptReview), oai);
+        assert_eq!(envelope.admits(Channel::ChatgptFarmName), oai);
+        assert_eq!(envelope.admits(Channel::ClaudeReview), claude);
+        assert_eq!(envelope.admits(Channel::ClaudeFarmName), claude);
+        for channel in [
+            Channel::BackgroundReview,
+            Channel::ChatgptTitle,
+            Channel::ClaudeTitle,
+            Channel::AuxiliaryThread,
+        ] {
+            assert!(!envelope.admits(channel));
+        }
+    }
     let login = NetworkPolicy::unmanaged()
         .independent_account_scope()
         .unwrap();
@@ -59,6 +83,13 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
         relay,
     ]))
     .unwrap();
+    assert!(!expired.envelope().admits(Channel::ChatgptReview));
+    assert!(!expired.envelope().admits(Channel::ClaudeFarmName));
+    let router_ceiling = relay_only.envelope();
+    assert!(router_ceiling.reader(router_ceiling));
+    assert!(!router_ceiling.reader(Installation::Offline.envelope()));
+    assert!(!all.envelope().reader(expired.envelope()));
+    assert!(!all.envelope().reader(router_ceiling));
     assert!(send(&expired, inference(chat, "first")).is_err());
     assert!(send(&expired, inference(claude, "third")).is_err());
     assert!(send(&expired, inference(router, "second")).is_ok());
@@ -76,6 +107,40 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
         )
         .is_err()
     );
+    let controller = Installation::Connected(std::collections::BTreeMap::new());
+    for (url, token) in routes {
+        assert!(send(&controller, inference(url, token)).is_err());
+    }
+    let search = "https://chatgpt.com/backend-api/codex/alpha/search";
+    let mut query = inference(search, "first");
+    *query.body_mut() = Some(r#"{"input":"fixture"}"#.into());
+    for policy in [
+        &controller,
+        &relay_only,
+        &claude_only,
+        &expired,
+        &Installation::Offline,
+    ] {
+        assert!(send(policy, query.try_clone().unwrap()).is_err());
+    }
+    assert!(send(&all, inference(search, "second")).is_err());
+    assert!(send(&all, inference(search, "third")).is_err());
+    assert!(send(&all, query.try_clone().unwrap()).is_ok());
+    *query.method_mut() = Method::GET;
+    assert!(send(&all, query).is_err());
+    for path in [
+        "alpha/search?redirect=1",
+        "responses/compact",
+        "memories/trace_summarize",
+    ] {
+        let url = format!("https://chatgpt.com/backend-api/codex/{path}");
+        assert!(send(&all, inference(&url, "first")).is_err());
+    }
+    let mut bootstrap = inference("https://chatgpt.com/backend-api/codex/models", "first");
+    *bootstrap.method_mut() = Method::GET;
+    assert!(send(&all, bootstrap.try_clone().unwrap()).is_ok());
+    *bootstrap.body_mut() = Some("not a catalog read".into());
+    assert!(send(&all, bootstrap).is_err());
     let mut ambiguous = inference(chat, "first");
     ambiguous
         .headers_mut()

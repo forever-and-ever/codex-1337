@@ -3,6 +3,8 @@
 use super::add_responses_lite_header;
 use crate::CapturedProvider;
 use crate::CodexThread;
+use crate::agent::child_config::switch_agent_provider;
+use crate::chatgpt_delegate::Purpose;
 use crate::chatgpt_delegate::borrow_chatgpt;
 use crate::chatgpt_delegate::uses_chatgpt_login;
 use crate::config::Config;
@@ -28,8 +30,6 @@ use codex_api::create_text_param_for_request;
 use codex_api::encode_anthropic_request;
 use codex_http_client::ClientRouteClass;
 use codex_http_client::HttpClientFactory;
-use codex_http_client::disclosure;
-use codex_http_client::disclosure::Channel;
 use codex_http_client::is_allowed_chatgpt_host;
 use codex_http_client::is_openai_api_url;
 use codex_login::CodexAuth;
@@ -37,6 +37,7 @@ use codex_login::default_client::ClientRedirectPolicy;
 use codex_login::default_client::create_client_for_route;
 use codex_model_provider::WorkspaceRoutingContext;
 use codex_model_provider::resolve_model_client_request;
+use codex_model_provider_info::CLAUDE_SUBSCRIPTION_PROVIDER_ID;
 use codex_model_provider_info::ModelProviderAdapter;
 use codex_model_provider_info::ModelProviderInfo;
 use codex_model_provider_info::OPENAI_PROVIDER_ID;
@@ -131,7 +132,11 @@ impl CodexThread {
     async fn sample_title(&self, source_text: &str, purpose: TitlePurpose) -> Option<String> {
         let session = &self.session;
         let config = session.get_config().await;
-        if !disclosure::allows(Channel::ChatgptTitle) && !disclosure::allows(Channel::ClaudeTitle) {
+        let authority = match purpose {
+            TitlePurpose::Thread => Purpose::ThreadTitle,
+            TitlePurpose::Farm => Purpose::FarmName,
+        };
+        if !authority.chatgpt() && !authority.claude() {
             return None;
         }
         let caller = config
@@ -149,85 +154,113 @@ impl CodexThread {
         .into();
         input.set_id(Some(ResponseItemId::with_suffix("msg", Uuid::now_v7())));
 
-        match config.model_provider.adapter {
-            ModelProviderAdapter::OpenaiCompatible
-                if disclosure::allows(Channel::ChatgptTitle)
-                    && config.model_provider_id == OPENAI_PROVIDER_ID
-                    && title_chatgpt_provider(&config.model_provider) =>
+        let native_claude =
+            config.model_provider.adapter == ModelProviderAdapter::ClaudeSubscription;
+        if native_claude && matches!(purpose, TitlePurpose::Thread) && authority.claude() {
+            let model = session.selected_model_info().await;
+            if model
+                .anthropic
+                .as_ref()
+                .is_some_and(|caps| caps.supports_structured_outputs)
             {
                 let credentials = self.capture_provider().await.ok()?;
-                if ChatgptAuthority::Native.admits(credentials.request_auth().await.ok()?.as_ref())
-                {
-                    let manager = credentials.models_manager(&config).ok()?;
-                    let model = match admitted_luna(&manager, &config).await {
-                        Some(model) => model,
-                        None if matches!(purpose, TitlePurpose::Thread) => {
-                            session.selected_model_info().await
-                        }
-                        None => return None,
-                    };
-                    let routing = session
-                        .services
-                        .thread_extension_data
-                        .get::<WorkspaceRoutingContext>();
-                    let snapshot = self.config_snapshot().await;
-                    return sample_chatgpt(
-                        &credentials,
-                        ChatgptAuthority::Native,
-                        &model,
-                        input,
-                        &caller,
-                        routing.as_deref(),
-                        snapshot.request_country,
-                    )
-                    .await;
-                }
+                return sample_claude(&credentials, &model, input, &caller).await;
             }
-            ModelProviderAdapter::ClaudeSubscription
-                if matches!(purpose, TitlePurpose::Thread)
-                    && disclosure::allows(Channel::ClaudeTitle) =>
-            {
-                let model = session.selected_model_info().await;
-                if model
-                    .anthropic
-                    .as_ref()
-                    .is_some_and(|capabilities| capabilities.supports_structured_outputs)
-                {
-                    let credentials = self.capture_provider().await.ok()?;
-                    return sample_claude(&credentials, &model, input, &caller).await;
-                }
-            }
-            ModelProviderAdapter::OpenRouter
-            | ModelProviderAdapter::OpenaiCompatible
-            | ModelProviderAdapter::ClaudeSubscription => {}
         }
 
-        // Resolve the payer before discovering models. The borrowed account can rotate its
-        // own token, but removal or replacement cannot retarget the title to another payer.
-        if !disclosure::allows(Channel::ChatgptTitle) {
+        // Choose a single recipient before sending the task. No cross-provider
+        // retry after a refusal, malformed answer or ambiguous transport error.
+        if authority.chatgpt()
+            && let Some((credentials, payer, model)) =
+                Box::pin(self.chatgpt_namer(&config, authority)).await
+        {
+            let routing = match payer {
+                ChatgptAuthority::Native => session
+                    .services
+                    .thread_extension_data
+                    .get::<WorkspaceRoutingContext>(),
+                ChatgptAuthority::BorrowedPersonal => None,
+            };
+            return sample_chatgpt(
+                &credentials,
+                payer,
+                &model,
+                input,
+                &caller,
+                routing.as_deref(),
+                self.config_snapshot().await.request_country,
+            )
+            .await;
+        }
+        if !matches!(purpose, TitlePurpose::Farm) || !authority.claude() {
             return None;
+        }
+        let mut candidate = config.as_ref().clone();
+        let credentials = if native_claude {
+            self.capture_provider().await.ok()?
+        } else {
+            let captured = Box::pin(crate::chatgpt_delegate::borrow_claude(
+                session, &config, authority,
+            ))
+            .await?;
+            switch_agent_provider(&mut candidate, CLAUDE_SUBSCRIPTION_PROVIDER_ID);
+            captured
+        };
+        let model = credentials
+            .models_manager(&candidate)
+            .ok()?
+            .model_catalog_with_origins(
+                RefreshStrategy::OnlineIfUncached,
+                candidate.http_client_factory(),
+            )
+            .await
+            .into_iter()
+            .filter(|entry| {
+                entry.slug.starts_with("claude-haiku-")
+                    && entry.visibility != ModelVisibility::None
+                    && entry
+                        .anthropic
+                        .as_ref()
+                        .is_some_and(|caps| caps.supports_structured_outputs)
+            })
+            .min_by_key(|entry| entry.priority)?;
+        sample_claude(&credentials, &model, input, &caller).await
+    }
+
+    async fn chatgpt_namer(
+        &self,
+        config: &Config,
+        purpose: Purpose,
+    ) -> Option<(CapturedProvider, ChatgptAuthority, Arc<ModelInfo>)> {
+        if config.model_provider_id == OPENAI_PROVIDER_ID
+            && title_chatgpt_provider(&config.model_provider)
+        {
+            let credentials = self.capture_provider().await.ok()?;
+            if ChatgptAuthority::Native.admits(credentials.request_auth().await.ok()?.as_ref()) {
+                let manager = credentials.models_manager(config).ok()?;
+                let model = match admitted_luna(&manager, config).await {
+                    Some(model) => model,
+                    None if matches!(purpose, Purpose::ThreadTitle) => {
+                        self.session.selected_model_info().await
+                    }
+                    None => return None,
+                };
+                return Some((credentials, ChatgptAuthority::Native, model));
+            }
         }
         let delegate = config.model_providers.get(OPENAI_PROVIDER_ID)?;
         if !title_chatgpt_provider(delegate) {
             return None;
         }
-        let borrowed = Box::pin(borrow_chatgpt(session, &config)).await.ok()?;
-        let authority = ChatgptAuthority::BorrowedPersonal;
-        if !authority.admits(borrowed.captured.request_auth().await.ok()?.as_ref()) {
+        let borrowed = Box::pin(borrow_chatgpt(&self.session, config, purpose))
+            .await
+            .ok()?;
+        let payer = ChatgptAuthority::BorrowedPersonal;
+        if !payer.admits(borrowed.captured.request_auth().await.ok()?.as_ref()) {
             return None;
         }
         let model = admitted_luna(&borrowed.manager, &borrowed.config).await?;
-        let snapshot = self.config_snapshot().await;
-        sample_chatgpt(
-            &borrowed.captured,
-            authority,
-            &model,
-            input,
-            &caller,
-            /*routing*/ None,
-            snapshot.request_country,
-        )
-        .await
+        Some((borrowed.captured, payer, model))
     }
 }
 

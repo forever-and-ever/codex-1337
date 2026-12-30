@@ -65,6 +65,7 @@ async fn main() -> std::process::ExitCode {
 
 async fn run() -> anyhow::Result<()> {
     let options = Options::parse();
+    codex_http_client::disclosure::install_controller()?;
     ensure!(
         io::stdin().is_terminal() && io::stdout().is_terminal(),
         "a terminal is required"

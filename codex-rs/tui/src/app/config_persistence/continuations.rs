@@ -153,13 +153,7 @@ impl App {
                                 .insert(thread_id, selection.clone());
                         }
                         if displayed {
-                            app.chat_widget.add_info_message(
-                                format!(
-                                    "Permission selection requested: {}",
-                                    selection.display_label
-                                ),
-                                None,
-                            );
+                            app.show_permission_receipt(&selection.display_label);
                             app.chat_widget.submit_initial_user_message_if_pending();
                             app.app_event_tx.send(AppEvent::SettingsSelectionClosed);
                         }

@@ -10,16 +10,21 @@ box=(
     --ro-bind /usr/bin /usr/bin --ro-bind /usr/lib /usr/lib
     --symlink usr/bin /bin --symlink usr/bin /sbin
     --symlink usr/lib /lib --symlink usr/lib /lib64 --symlink lib /usr/lib64
-    --ro-bind-try /usr/share/terminfo /usr/share/terminfo
-    --ro-bind-try /usr/share/zoneinfo /usr/share/zoneinfo
     --dev /dev --proc /proc
     --size 67108864 --tmpfs /run --perms 0700 --dir "$runtime"
-    --size 536870912 --tmpfs /tmp --symlink /tmp /var/tmp
+    --symlink /tmp /var/tmp
     --setenv XDG_RUNTIME_DIR "$runtime"
     --setenv LANG C.UTF-8 --setenv SHELL /bin/sh
-    --setenv PATH /opt/bin:/usr/bin
     --ro-bind-data 7 /etc/hosts
 )
+if [[ $1 != managed ]]; then
+    box+=(
+        --ro-bind-try /usr/share/terminfo /usr/share/terminfo
+        --ro-bind-try /usr/share/zoneinfo /usr/share/zoneinfo
+        --size 536870912 --tmpfs /tmp
+        --setenv PATH /opt/bin:/usr/bin
+    )
+fi
 case "$1" in
     worker|staging|connected|managed)
         [[ $# == 2 && $2 == /* && $2 != / && $UID != 0 && -d $2 && ! -L $2 ]]
@@ -54,16 +59,18 @@ case "$1" in
             box+=(
                 --ro-bind /etc/codex-grants /etc/codex-grants
                 --ro-bind /etc/codex-land-scope.json /etc/codex-land-scope.json
+                --ro-bind "$here/../distribution" /opt/distribution
                 --ro-bind /usr/share /usr/share
                 --ro-bind-try /etc/fonts /etc/fonts
-                --ro-bind-try /etc/ssl/certs /etc/ssl/certs
                 --ro-bind-try /etc/ca-certificates /etc/ca-certificates
                 --setenv CODEX_LAND_ROLE managed
                 --setenv CODEX_LAND_WORKSPACE "$work"
                 --setenv PATH "$home/bin:$home/.cargo/bin:$home/.local/bin:/opt/bin:/usr/bin"
                 --setenv RUSTUP_HOME "$data/rustup"
                 --setenv ELAN_HOME "$data/elan"
-                --bind "$data/tmp" /tmp
+                # Two mounts of one file make a pathname mask ambiguous.
+                --symlink "$data/tmp" /tmp
+                --symlink /proc/self/mounts /etc/mtab
                 --setenv CARGO_HOME "$home/.cargo"
                 --setenv SCCACHE_SERVER_UDS "$runtime/sccache.sock"
                 --setenv UV_CACHE_DIR "$data/cache/uv"
@@ -97,13 +104,11 @@ case "$1" in
                     --symlink /etc/codex-land-defaults/config.toml /etc/codex/config.toml
                 )
             fi
-            # Nested sandboxes write their own uid_map and gid_map under /proc.
+            # Keep the private procfs whole. Locked submounts prevent a child
+            # PID namespace from mounting its own procfs. The worker runs as
+            # an unprivileged UID with no capabilities in the host namespace.
             box+=(
                 --share-net
-                --ro-bind /proc/sys /proc/sys
-                --ro-bind /proc/sysrq-trigger /proc/sysrq-trigger
-                --ro-bind /proc/irq /proc/irq
-                --ro-bind /proc/bus /proc/bus
                 --ro-bind /etc/resolv.conf /etc/resolv.conf
                 --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf
                 --ro-bind /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
@@ -119,22 +124,32 @@ case "$1" in
             --new-session --hostname land --bind "$2" "$home"
             --ro-bind "$payload" /opt/bin
             --ro-bind-try /usr/include /usr/include
-            --ro-bind-try /usr/share/git-core /usr/share/git-core
             --setenv CODEX_HOME "$profile"
         )
-        # Expand $1 in the inner shell, after the private mount view is active.
-        # shellcheck disable=SC2016
-        set -- /usr/bin/sh -ec 'mkdir -p "$1"; cd "$1"; exec /opt/bin/codex-land-server' land "$work"
+        if [[ $1 == managed ]]; then
+            start=$work
+            set -- /opt/bin/codex-land-server
+        else
+            start=$home
+            box+=(--ro-bind-try /usr/share/git-core /usr/share/git-core)
+            # Expand $1 inside the private mount view.
+            # shellcheck disable=SC2016
+            set -- /usr/bin/sh -ec 'mkdir -p "$1"; cd "$1"; exec /opt/bin/codex-land-server' land "$work"
+        fi
         ;;
     controller)
         shift
         home=/operator
+        start=$home
         actor=operator
         config=$HOME/.config/codex-lands
         state=$HOME/.local/state/codex-lands
         user=$HOME/.codex
         client=$here/bin/codex-land
-        if [[ -n ${LAND_DESKTOP:-} ]]; then client=$here/../bin/codex-land; fi
+        if [[ -n ${LAND_DESKTOP:-} ]]; then
+            client=$here/../bin/codex-land
+            box+=(--ro-bind "$here/../distribution" /opt/distribution)
+        fi
         if [[ ! -f $user/preferences/config.toml ||
               ! $user/config.toml -ef $user/preferences/config.toml ||
               ! -L $user/config.toml || -L $user/preferences || -L $user/preferences/config.toml ]]; then
@@ -180,7 +195,7 @@ case "$1" in
         ;;
     *) exit 64 ;;
 esac
-exec "${box[@]}" --setenv HOME "$home" --setenv USER "$actor" --chdir "$home" \
+exec "${box[@]}" --setenv HOME "$home" --setenv USER "$actor" --chdir "$start" \
     --ro-bind-data 8 /etc/passwd --ro-bind-data 9 /etc/group --remount-ro / \
     -- "$@" 7<<<'127.0.0.1 localhost' \
     8<<<"$actor:x:$UID:$(id -g):$actor:$home:/bin/sh" \

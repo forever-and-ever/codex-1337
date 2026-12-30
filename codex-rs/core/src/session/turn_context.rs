@@ -1126,13 +1126,23 @@ impl Session {
         session_configuration: &SessionConfiguration,
         config: &mut Config,
     ) {
+        let mut capabilities = session_configuration.provider.capabilities();
+        // A land can supply live access separately from the model's hosted tools.
+        if !capabilities.external_web_access
+            && codex_http_client::disclosure::grant_directory().is_some()
+            && (codex_http_client::disclosure::direct_reader()
+                || (config.model_provider.adapter.borrows_chatgpt()
+                    && crate::chatgpt_delegate::Purpose::Search.chatgpt()))
+        {
+            capabilities.external_web_access = true;
+        }
         let resolved_web_search_mode = resolve_web_search_mode_for_turn(
             &config.web_search_mode,
             config.web_search_mode_was_explicit,
             session_configuration
                 .permission_profile_state
                 .permission_profile(),
-            session_configuration.provider.capabilities(),
+            capabilities,
         );
         if let Err(err) = config.web_search_mode.set(resolved_web_search_mode) {
             let fallback_value = config.web_search_mode.value();

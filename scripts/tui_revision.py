@@ -15,9 +15,15 @@ def stamp(package: Path, state: Path) -> int:
         if line.startswith("source_commit=")
     )
     controller = package / "bin/codex-land"
-    executable = controller if controller.is_file() else package / "bin/codex"
-    with executable.open("rb") as binary:
-        digest = hashlib.file_digest(binary, "sha256").hexdigest()
+    if controller.is_file():
+        pair = hashlib.sha256()
+        for role in (controller, package / "bin/codex-land-server"):
+            with role.open("rb") as binary:
+                pair.update(hashlib.file_digest(binary, "sha256").digest())
+        digest = pair.hexdigest()
+    else:
+        with (package / "bin/codex").open("rb") as binary:
+            digest = hashlib.file_digest(binary, "sha256").hexdigest()
     state.mkdir(parents=True, exist_ok=True)
     database = sqlite3.connect(state / "tui-builds.sqlite")
     try:
@@ -32,10 +38,13 @@ def stamp(package: Path, state: Path) -> int:
                 "SELECT revision FROM builds WHERE digest = ?", (digest,)
             ).fetchone()
             if row is None:
+                # The builder may move without the old publisher's database.
+                floor = state / "tui-revision-floor"
+                first = int(floor.read_text()) if floor.exists() else 0
                 row = database.execute(
-                    "INSERT INTO builds SELECT COALESCE(MAX(revision) + 1, 0), ?, ? "
+                    "INSERT INTO builds SELECT MAX(COALESCE(MAX(revision) + 1, 0), ?), ?, ? "
                     "FROM builds RETURNING revision",
-                    (digest, source),
+                    (first, digest, source),
                 ).fetchone()
             revision = row[0]
     finally:
