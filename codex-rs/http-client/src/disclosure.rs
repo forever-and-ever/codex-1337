@@ -76,11 +76,11 @@ pub fn install_worker(ceiling: &[u8]) -> Result<(), NetworkPolicyDenied> {
     .install()
 }
 
-/// Host authority over the machine is not permission to use a direct subscription.
+/// The operator's live enrollment can narrow, never expand, the Host ceiling.
 pub fn install_host(directory: std::path::PathBuf) -> Result<(), NetworkPolicyDenied> {
     Authority::Published {
         directory,
-        ceiling: law::connected(false, true, false),
+        ceiling: Scope::HOST.envelope(),
     }
     .install()
 }

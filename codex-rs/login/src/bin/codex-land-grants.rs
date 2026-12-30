@@ -340,7 +340,7 @@ async fn publish() -> Result<()> {
     let mut complete = true;
     for (id, scope) in &mut policy.installations {
         if id == "host" {
-            ensure!(scope.openrouter && !scope.chatgpt && !scope.claude);
+            ensure!(scope.valid_for_host());
         } else {
             ensure!(id.len() == 24 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
             let workers = if let Ok(access) = LandAccess::read(&ceilings, &choices, id) {

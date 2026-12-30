@@ -164,16 +164,22 @@ and on an open stream. The operator sets retention policy at the provider.
 
 A connected land admits authenticated ChatGPT, Claude subscription and
 OpenRouter inference only for the capabilities it holds. Host requires
-fresh operator authorization and admits only OpenRouter. Bootstrap
+fresh operator authorization. Its ceiling is ChatGPT and OpenRouter;
+the operator enrolls either or both. Adding a route does not change a
+saved conversation's provider or authorize fallback. Bootstrap
 reads include provider catalogs, usage, workspace routing and managed
 policy. A shared operator login store is not itself a capability. Workers
 receive only access grants for admitted providers, never the operator's
 refresh tokens. Renewal must preserve the provider and account binding.
 Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
 delegation. Rename is manual; background summaries, scoring and reviewer
-prewarming are off. Changing a conversation's settings cannot change the
+prewarming and cross-chat memory extraction are off. Changing a conversation's settings cannot change the
 installation policy. A separate Host profile must not load the
 operator's regular user configuration as a project at the home directory.
+
+An attended history copy with a new identity retains the selected thread's
+provider and payer, never an ancestor's or the destination default. Before
+publication the resume decoder must accept the new owner's settings.
 
 Standalone web search requires a current ChatGPT grant, including when
 called from Claude or OpenRouter. It may send the search operations,

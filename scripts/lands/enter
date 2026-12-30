@@ -62,6 +62,7 @@ case "$1" in
                 --ro-bind "$here/../distribution" /opt/distribution
                 --ro-bind /usr/share /usr/share
                 --ro-bind-try /etc/fonts /etc/fonts
+                --ro-bind-try /etc/ssl/openssl.cnf /etc/ssl/openssl.cnf
                 --ro-bind-try /etc/ca-certificates /etc/ca-certificates
                 --setenv CODEX_LAND_ROLE managed
                 --setenv CODEX_LAND_WORKSPACE "$work"
@@ -127,6 +128,8 @@ case "$1" in
             --setenv CODEX_HOME "$profile"
         )
         if [[ $1 == managed ]]; then
+            # The workspace was checked above. Run only the fixed entry
+            # point until it has applied the desktop socket restriction.
             start=$work
             set -- /opt/bin/codex-land-server
         else

@@ -23,7 +23,19 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
     assert!(enroll(json!([relay, {"kind":"new-service"}])).is_err());
     let subscription = json!({"kind":"claude","sha256":digest("third")});
     let all = enroll(json!([direct, relay, subscription])).unwrap();
-    let both = enroll(json!([direct, relay])).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let host = |credentials| {
+        std::fs::write(
+            directory.path().join("enrollment.json"),
+            serde_json::to_vec(&json!({"credentials":credentials})).unwrap(),
+        )
+        .unwrap();
+        Installation::read(directory.path(), super::Scope::HOST.envelope())
+    };
+    assert!(host(json!([direct, relay, subscription])).is_err());
+    assert!(host(json!([direct])).is_ok());
+    assert!(host(json!([relay])).is_ok());
+    let both = host(json!([direct, relay])).unwrap();
     let relay_only = enroll(json!([relay])).unwrap();
     let claude_only = enroll(json!([subscription])).unwrap();
     for (policy, oai, claude) in [

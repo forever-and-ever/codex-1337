@@ -1,5 +1,7 @@
 """Import a named conversation's visible lineage. Keep the offline source intact."""
 
+from __future__ import annotations
+
 import argparse
 import base64
 import fcntl
@@ -12,12 +14,13 @@ import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
 
 from compression import zstd
-from websockets.sync.client import unix_connect
-from websockets.sync.connection import Connection
+
+if TYPE_CHECKING:
+    from websockets.sync.connection import Connection
 
 FILES = re.compile(
     r"rollout-([\dT-]{19})-([a-f0-9-]{36})(?:_([a-f0-9-]{36}))?\.jsonl(?:\.zst)?"
@@ -162,11 +165,17 @@ def lineage(home: Path, row: sqlite3.Row) -> Iterator[dict[str, Any]]:
         )
 
 
-def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
+def export(
+    home: Path, row: sqlite3.Row, cwd: str, path: Path, *, fork: UUID | None = None
+) -> None:
     # An imported thread is independent. Model inputs and events are history,
     # not live grants, saved tool handles, or authoritative settings.
     history = lineage(home, row)
     header = next(history)["payload"]
+    identity = str(fork) if fork else row["id"]
+    owned = None
+    after_checkpoint = False
+    require(not fork or identity != row["id"], "The fork needs a new identity.")
     with zstd.open(path, "wb") as stream:
         ordinal = 0
         for item in history:
@@ -176,8 +185,8 @@ def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
             if ordinal == 0:
                 stamp = item["timestamp"]
                 meta = {
-                    "id": row["id"],
-                    "session_id": row["id"],
+                    "id": identity,
+                    "session_id": identity,
                     "timestamp": stamp,
                     "cwd": cwd,
                     "originator": "codex",
@@ -210,6 +219,7 @@ def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
             item["ordinal"] = ordinal
             body = item["payload"]
             if kind == "compacted":
+                after_checkpoint = False
                 # A checkpoint is also a cold-start image. Retain content and
                 # counters, never a source tool registry or continuation.
                 checkpoint = body.get("resume_metadata")
@@ -243,6 +253,16 @@ def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
             )
             if settings or kind == "turn_context":
                 context = body["thread_settings"] if settings else body
+                if settings and fork:
+                    # Resume reads only settings owned by this logical thread.
+                    # Inherited settings never acquire ownership through copying.
+                    require(
+                        body.get("thread_id") != identity, "Conflicting fork identity."
+                    )
+                    if body.get("thread_id") == row["id"]:
+                        body["thread_id"] = identity
+                        owned = item
+                        after_checkpoint = True
                 # Keep model, effort and payer; do not transplant paths, grants,
                 # reviewer choices or the source's executable prompt overrides.
                 kept = {
@@ -293,7 +313,19 @@ def export(home: Path, row: sqlite3.Row, cwd: str, path: Path) -> None:
                 json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()
                 + b"\n"
             )
-    require(ordinal > 0, "Empty thread.")
+        require(ordinal > 0, "Empty thread.")
+        if fork:
+            require(owned is not None, "No settings owned by the source thread.")
+            current = owned["payload"]["thread_settings"]
+            require(
+                current.get("model_provider_id") == row["model_provider"]
+                and current.get("account_id"),
+                "No saved login for this thread and provider.",
+            )
+            if not after_checkpoint:
+                # Paginated resume may load no events before the last checkpoint.
+                owned["ordinal"] = ordinal + 1
+                stream.write(json.dumps(owned, separators=(",", ":")).encode() + b"\n")
 
 
 class Receiver:
@@ -376,6 +408,8 @@ class Receiver:
 
 
 def main() -> None:
+    from websockets.sync.client import unix_connect
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("name")
     parser.add_argument("land")

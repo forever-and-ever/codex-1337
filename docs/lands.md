@@ -54,8 +54,9 @@ sees the origin, destination and digest before deciding. Approval replaces
 one file under `~/.local/libexec/land-products/LAND/`; it doesn't run it.
 
 `codex --host` opens a separate, full-trust desktop session after a fresh
-password challenge. Its model requests go only to OpenRouter. Host is
-never an entry in the shared roster.
+password challenge. It can use ChatGPT and OpenRouter where enrolled.
+`codex --host resume` sees only Host history. Host is never an entry in
+the shared roster.
 
 Use `codex-land-move NAME LAND` on the desktop for a named, unloaded
 legacy chat. Substitute the full ID for an ambiguous name. Use
@@ -206,8 +207,15 @@ filtering set-ID operations can break Bubblewrap at startup, and masking
 parts of the outer procfs can prevent mounting a fresh one. Both launchers
 omit sysfs. Leave the private procfs intact: the worker lacks host
 privileges to change kernel settings, and nested sandboxes need both
-writable ID maps and a fresh procfs. Include a nested Bubblewrap launch
-with `--unshare-pid --proc /proc` in the service check.
+their own procfs and writable UID and GID maps. Before activation, run
+this probe as the worker **inside** the service's actual mount view:
+
+~~~sh
+bwrap --unshare-pid --die-with-parent --dev-bind / / --proc /proc -- /usr/bin/true
+~~~
+
+Check a real Depot worker call as well. A tool listing alone can come
+from a snapshot even when no worker can start.
 
 Networked workers share the host's loopback interface. Protect private
 listeners with authentication or filter connections by worker UID.
@@ -246,6 +254,13 @@ it a persistent, private runtime directory at `/run/codex-land-grants`
   }
 }
 ~~~
+
+The example keeps Host on OpenRouter. To admit ChatGPT too, set
+`installations.host.chatgpt` to `true` after updating the Host client
+and publisher. This also applies to existing Host conversations.
+Old Host clients reject the expanded grant.
+Host and land sessions reject the memories feature: its background pass
+would read other conversations regardless of their provider.
 
 Bind only that installation's subdirectory read-only at
 `/etc/codex-grants`. Bind the directory rather than its `current` link so

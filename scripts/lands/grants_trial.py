@@ -105,6 +105,11 @@ def trial(binary: Path, root: Path) -> None:
         hashlib.sha256(b"chatgpt.choice\x00second:workspace").hexdigest()
     )
     for revision in [1, 2]:
+        if revision == 2:
+            scopes["host"]["chatgpt"] = True
+            policy = json.loads(config.read_bytes())
+            policy["installations"] = scopes
+            config.write_text(json.dumps(policy))
         auth = chat("primary", revision)
         if revision == 1:
             auth["wrangler_accounts"] = {"second:workspace": chat("second", revision)}
@@ -193,7 +198,8 @@ def trial(binary: Path, root: Path) -> None:
     assert subprocess.run([binary, config], env=env, capture_output=True).returncode
     assert json.loads((current / "enrollment.json").read_text()) == {"credentials": []}
     assert (runtime / limited / "current/auth.json").is_file()
-    scopes["host"]["chatgpt"] = True
+    choice.write_text(json.dumps(selected))
+    scopes["host"]["claude"] = True
     config.write_text(
         json.dumps(
             {
@@ -212,7 +218,8 @@ def trial(binary: Path, root: Path) -> None:
         ).returncode
         != 0
     )
-    assert not (runtime / "host/current/auth.json").exists()
+    assert (runtime / "host/current/auth.json").exists()
+    assert not (runtime / "host/current/claude").exists()
 
 
 if __name__ == "__main__":

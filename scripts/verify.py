@@ -213,6 +213,8 @@ def verify(
 
 def check_paths(executable: Path, directory: Path) -> None:
     roots = {"home": Path.home(), "checkout": ROOT, "target": directory.parent}
+    cargo = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo")
+    roots.update(registry=cargo / "registry", git=cargo / "git")
     for key in ("CARGO_HOME", "RUSTUP_HOME", "CARGO_BUILD_BUILD_DIR"):
         if os.environ.get(key):
             roots[key] = Path(os.environ[key])

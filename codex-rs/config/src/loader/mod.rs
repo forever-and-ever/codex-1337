@@ -5,6 +5,7 @@ mod cloud_layers_tests;
 #[cfg(test)]
 #[path = "diagnostics_tests.rs"]
 mod diagnostics_tests;
+pub mod land_preferences;
 mod layer_io;
 #[cfg(test)]
 #[path = "layer_precedence_tests.rs"]
@@ -12,7 +13,6 @@ mod layer_precedence_tests;
 #[cfg(test)]
 #[path = "layer_selection_tests.rs"]
 mod layer_selection_tests;
-pub mod land_preferences;
 mod local;
 #[cfg(target_os = "macos")]
 mod macos;
