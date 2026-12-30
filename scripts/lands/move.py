@@ -173,6 +173,9 @@ def export(
     history = lineage(home, row)
     header = next(history)["payload"]
     identity = str(fork) if fork else row["id"]
+    owned = None
+    after_checkpoint = False
+    require(not fork or identity != row["id"], "The fork needs a new identity.")
     with zstd.open(path, "wb") as stream:
         ordinal = 0
         for item in history:
@@ -216,6 +219,7 @@ def export(
             item["ordinal"] = ordinal
             body = item["payload"]
             if kind == "compacted":
+                after_checkpoint = False
                 # A checkpoint is also a cold-start image. Retain content and
                 # counters, never a source tool registry or continuation.
                 checkpoint = body.get("resume_metadata")
@@ -249,6 +253,16 @@ def export(
             )
             if settings or kind == "turn_context":
                 context = body["thread_settings"] if settings else body
+                if settings and fork:
+                    # Resume reads only settings owned by this logical thread.
+                    # Inherited settings never acquire ownership through copying.
+                    require(
+                        body.get("thread_id") != identity, "Conflicting fork identity."
+                    )
+                    if body.get("thread_id") == row["id"]:
+                        body["thread_id"] = identity
+                        owned = item
+                        after_checkpoint = True
                 # Keep model, effort and payer; do not transplant paths, grants,
                 # reviewer choices or the source's executable prompt overrides.
                 kept = {
@@ -299,7 +313,19 @@ def export(
                 json.dumps(item, ensure_ascii=False, separators=(",", ":")).encode()
                 + b"\n"
             )
-    require(ordinal > 0, "Empty thread.")
+        require(ordinal > 0, "Empty thread.")
+        if fork:
+            require(owned is not None, "No settings owned by the source thread.")
+            current = owned["payload"]["thread_settings"]
+            require(
+                current.get("model_provider_id") == row["model_provider"]
+                and current.get("account_id"),
+                "No saved login for this thread and provider.",
+            )
+            if not after_checkpoint:
+                # Paginated resume may load no events before the last checkpoint.
+                owned["ordinal"] = ordinal + 1
+                stream.write(json.dumps(owned, separators=(",", ":")).encode() + b"\n")
 
 
 class Receiver:
