@@ -75,7 +75,7 @@ case "$1" in
                 --ro-bind-try /etc/ca-certificates /etc/ca-certificates
                 --setenv CODEX_LAND_ROLE managed
                 --setenv CODEX_LAND_WORKSPACE "$work"
-                --setenv PATH "$home/bin:$home/.cargo/bin:$home/.local/bin:/opt/bin:/usr/bin"
+                --setenv PATH "$home/bin:$home/.cargo/bin:$home/.local/bin:/opt/bin:/opt/queue:/usr/bin"
                 --setenv RUSTUP_HOME "$data/rustup"
                 --setenv ELAN_HOME "$data/elan"
                 # Keep /tmp a real mount for nested sandboxes. Bind scratch
@@ -94,6 +94,12 @@ case "$1" in
             fi
             if [[ -S /run/codex-land-install ]]; then
                 box+=(--ro-bind /run/codex-land-install /run/codex-land-install)
+            fi
+            if [[ -S /run/codex-land-queue/submit.sock ]]; then
+                box+=(
+                    --ro-bind /run/codex-land-queue /run/codex-land-queue
+                    --ro-bind /usr/local/libexec/land-queue /opt/queue/land-queue
+                )
             fi
             # Existing Git metadata contains absolute paths. Only the spelling
             # survives: the target is the land's own tree, never a desktop mount.

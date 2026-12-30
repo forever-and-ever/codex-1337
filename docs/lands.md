@@ -22,7 +22,7 @@ It sends the operations, search settings (including configured location),
 session and turn metadata, up to two user text messages and about 1,000
 tokens of assistant and agent text. There is no separate user-text limit.
 
-If the installation excludes ChatGPT, including Host, enable live web
+If the installation excludes ChatGPT, enable live web
 access to use `web_open`. It fetches up to four public URLs without
 prompting. Each site sees the URL, including the query string. The
 reader adds no cookies or chat history. It doesn't follow redirects.
@@ -39,6 +39,11 @@ sandbox_mode = "danger-full-access"
 [features]
 multi_agent_v2 = true
 ~~~
+
+If your operator has connected a Slurm queue, `land-queue run -- ./check`
+follows a job and `land-queue submit -- ./check` returns a job ID. The
+job sees the land's home and scratch disk, not its provider grants or
+network. Use `land-queue --help` for resource options and job control.
 
 Use `/permissions` to change one chat from the next model step.
 Answer any pending prompts separately.
@@ -226,6 +231,11 @@ Networked workers share the host's loopback interface. Protect private
 listeners with authentication or filter connections by worker UID.
 
 ### Managed
+
+To connect a land to a local Slurm broker, bind only its socket directory
+read-only at `/run/codex-land-queue` in the worker service. The launcher
+then mounts the operator's `/usr/local/libexec/land-queue` as a client.
+Never mount the scheduler's authentication socket in a land.
 
 `scripts/install-local --land-bundle` prepares a versioned bundle and
 checksums without changing a running installation. Promote a fixed copy,
