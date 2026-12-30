@@ -120,13 +120,22 @@ case "$1" in
             --ro-bind-try /usr/share/git-core /usr/share/git-core
             --setenv CODEX_HOME "$profile"
         )
-        # Expand $1 in the inner shell, after the private mount view is active.
-        # shellcheck disable=SC2016
-        set -- /usr/bin/sh -ec 'mkdir -p "$1"; cd "$1"; exec /opt/bin/codex-land-server' land "$work"
+        if [[ $1 == managed ]]; then
+            # The workspace was checked above. Run only the fixed entry
+            # point until it has applied the desktop socket restriction.
+            start=$work
+            set -- /opt/bin/codex-land-server
+        else
+            start=$home
+            # Expand $1 inside the private mount view.
+            # shellcheck disable=SC2016
+            set -- /usr/bin/sh -ec 'mkdir -p "$1"; cd "$1"; exec /opt/bin/codex-land-server' land "$work"
+        fi
         ;;
     controller)
         shift
         home=/operator
+        start=$home
         actor=operator
         config=$HOME/.config/codex-lands
         state=$HOME/.local/state/codex-lands
@@ -178,7 +187,7 @@ case "$1" in
         ;;
     *) exit 64 ;;
 esac
-exec "${box[@]}" --setenv HOME "$home" --setenv USER "$actor" --chdir "$home" \
+exec "${box[@]}" --setenv HOME "$home" --setenv USER "$actor" --chdir "$start" \
     --ro-bind-data 8 /etc/passwd --ro-bind-data 9 /etc/group --remount-ro / \
     -- "$@" 7<<<'127.0.0.1 localhost' \
     8<<<"$actor:x:$UID:$(id -g):$actor:$home:/bin/sh" \
