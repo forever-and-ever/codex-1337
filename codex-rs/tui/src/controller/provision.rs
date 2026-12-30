@@ -1,4 +1,5 @@
 //! A request is inert data. The operator chooses the reviewed release and Git adapter.
+use crate::tui::FrameRequester;
 use codex_app_server_client::land;
 use codex_http_client::disclosure::Scope;
 use codex_http_client::land_access::Access;
@@ -8,10 +9,15 @@ use serde::Deserialize;
 use serde::Serialize;
 use serde_json::Value;
 use serde_json::json;
-use std::fs;
 use std::io;
+use std::io::ErrorKind;
 use std::path::Path;
-use tempfile::NamedTempFile;
+use std::path::PathBuf;
+use std::time::Duration;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixStream;
+use tokio::sync::oneshot;
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -20,7 +26,7 @@ pub(crate) enum Git {
     Developer,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
     pub(crate) name: String,
@@ -46,24 +52,49 @@ pub(crate) fn validate(name: &str) -> io::Result<()> {
     Ok(())
 }
 
-impl Request {
-    pub(crate) fn save(&self, directory: &Path) -> io::Result<String> {
-        validate(&self.name)?;
-        let name = format!("{}.json", self.name.to_ascii_lowercase());
-        fs::create_dir_all(directory)?;
-        let file = NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(file.as_file(), self)?;
-        file.as_file().sync_all()?;
-        file.persist_noclobber(directory.join(&name))
-            .map_err(|error| {
-                if error.error.kind() == io::ErrorKind::AlreadyExists {
-                    io::Error::other("A request for this name already exists")
-                } else {
-                    error.error
-                }
-            })?;
-        fs::File::open(directory)?.sync_all()?;
-        Ok(name)
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Action {
+    Create(Request),
+    Open { id: String, name: String },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "status", rename_all = "lowercase", deny_unknown_fields)]
+pub(crate) enum Receipt {
+    Ready { id: String },
+    Opened,
+    Error { message: String },
+}
+
+pub(crate) type Pending = oneshot::Receiver<io::Result<Receipt>>;
+
+impl Action {
+    pub(crate) fn start(&self, endpoint: &Path, frames: FrameRequester) -> Pending {
+        let (send, receive) = oneshot::channel();
+        let action = self.clone();
+        let path = endpoint.to_owned();
+        tokio::spawn(async move {
+            let result = tokio::time::timeout(Duration::from_secs(600), action.submit(path))
+                .await
+                .unwrap_or_else(|_| Err(io::Error::from(ErrorKind::TimedOut)));
+            if send.send(result).is_ok() {
+                frames.schedule_frame();
+            }
+        });
+        receive
+    }
+
+    async fn submit(self, path: PathBuf) -> io::Result<Receipt> {
+        let mut stream = UnixStream::connect(path).await?;
+        stream.write_all(&serde_json::to_vec(&self)?).await?;
+        stream.shutdown().await?;
+        let mut reply = Vec::new();
+        stream.take(4097).read_to_end(&mut reply).await?;
+        if reply.len() > 4096 {
+            return Err(io::Error::from(ErrorKind::InvalidData));
+        }
+        Ok(serde_json::from_slice(&reply)?)
     }
 }
 
@@ -89,7 +120,7 @@ pub fn land_plan(roster: &[u8], request: &[u8]) -> io::Result<Value> {
         Git::Developer => json!({
             "mode": "developer",
             "signing": "fresh-land-key",
-            "transport": "fresh-land-credential",
+            "transport": "shared-repository-login",
             "repositories": "operator-selection",
         }),
     };

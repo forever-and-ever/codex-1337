@@ -6,6 +6,9 @@ use crossterm::event::KeyCode;
 use pretty_assertions::assert_eq;
 use serde_json::json;
 use std::fs;
+use tokio::io::AsyncReadExt;
+use tokio::io::AsyncWriteExt;
+use tokio::net::UnixListener;
 use tokio::sync::mpsc::unbounded_channel;
 
 fn press(view: &mut Lands<'_>, keys: &[KeyCode]) {
@@ -16,8 +19,8 @@ fn press(view: &mut Lands<'_>, keys: &[KeyCode]) {
     }
 }
 
-#[test]
-fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<()> {
+#[tokio::test]
+async fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<()> {
     use KeyCode::Down;
     use KeyCode::Enter;
     use KeyCode::Esc;
@@ -27,7 +30,9 @@ fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<
         ceilings: &root.path().join("ceilings"),
         choices: &root.path().join("choices"),
     };
-    let requests = root.path().join("requests");
+    let endpoint = root.path().join("create");
+    let listener = UnixListener::bind(&endpoint)?;
+    let (frames, mut redraw) = FrameRequester::test_channel();
     let id = "eeeeeeeeeeeeeeeeeeeeeeee";
     let file = format!("{id}.json");
     for directory in [store.ceilings, store.choices] {
@@ -51,7 +56,8 @@ fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<
                 local_id: Some(id),
             }],
             store,
-            requests: &requests,
+            endpoint: &endpoint,
+            frames,
         },
         AppEventSender::new(tx),
         RuntimeKeymap::default_list(),
@@ -104,8 +110,34 @@ fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<
             Enter, Enter, Down, Down, Down, Enter, Down, Down, Down, Enter,
         ],
     );
-    let request = fs::read(requests.join("cad.json"))?;
+    let (mut peer, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(2), listener.accept()).await??;
+    let mut body = Vec::new();
+    peer.read_to_end(&mut body).await?;
+    let message: serde_json::Value = serde_json::from_slice(&body)?;
+    let request = serde_json::to_vec(&message["create"])?;
+    assert!(matches!(view.page, Page::Waiting { .. }));
+    peer.write_all(br#"{"status":"ready","id":"aaaaaaaaaaaaaaaaaaaaaaaa"}"#)
+        .await?;
+    peer.shutdown().await?;
+    tokio::time::timeout(std::time::Duration::from_secs(2), redraw.recv()).await?;
+    assert!(view.pre_draw_tick(Instant::now()));
+    assert!(matches!(view.page, Page::Ready { ref name, .. } if name == "CAD"));
     let roster = json!([{"label":"Demo","id":id,"address":"local","directory":"/work"}]);
+    press(&mut view, &[Enter]);
+    let (mut opener, _) =
+        tokio::time::timeout(std::time::Duration::from_secs(2), listener.accept()).await??;
+    let mut open = Vec::new();
+    opener.read_to_end(&mut open).await?;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&open)?,
+        json!({"open":{"id":"aaaaaaaaaaaaaaaaaaaaaaaa", "name":"CAD"}})
+    );
+    opener.write_all(br#"{"status":"opened"}"#).await?;
+    opener.shutdown().await?;
+    tokio::time::timeout(std::time::Duration::from_secs(2), redraw.recv()).await?;
+    assert!(view.pre_draw_tick(Instant::now()));
+    assert!(matches!(view.page, Page::Roster));
     let plan = provision::land_plan(&serde_json::to_vec(&roster)?, &request)?;
     assert_eq!(plan["git"]["mode"], "developer");
     assert_eq!(plan["initial_access"]["depot"], json!(["jira_at_home"]));

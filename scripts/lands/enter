@@ -199,6 +199,7 @@ case "$1" in
         if [[ -n ${LAND_DESKTOP:-} ]]; then
             [[ -S $LAND_DESKTOP/open && -O $LAND_DESKTOP/open ]]
             box+=(--ro-bind "$LAND_DESKTOP/open" /operator/open)
+            box+=(--ro-bind "$LAND_DESKTOP/create-land" /operator/create-land)
             # The trusted terminal, not the worker, owns desktop selections.
             if [[ -n ${DISPLAY:-} ]]; then
                 box+=(--setenv DISPLAY "$DISPLAY" --ro-bind-try /tmp/.X11-unix /tmp/.X11-unix)

@@ -17,10 +17,15 @@ This menu does not switch chats.
   publication and broker refresh. It does not erase the worker's data.
   Any enabled model in this land may see a worker's results.
 
-**Add land** saves a request for the operator. Choose a name such as
-`CAD`, the providers, Depot workers and whether to request developer Git
-credentials. Jira, Papercuts, Vauban and LSP start selected where available.
-The land appears after installation in a new controller.
+**Add land** → enter a name → select providers, Depot workers and Git.
+Enter toggles the selected row. Press End, then Enter on **Create land…**.
+Review the desktop prompt. Approval creates an empty workspace, not a
+copy of the current chat. Choose **Open** to work there in a new window.
+Other windows pick up the land next time they start.
+
+Developer Git shares the approved repository login, including its private
+repositories. Each land signs with its own key. With or without Git, a
+land can propose a desktop installation. Each install needs its own approval.
 
 ## Operator setup
 
@@ -72,32 +77,30 @@ to each. Test withdrawal before enabling sensitive connectors.
 
 ## Installation recipe: managed-land-v1
 
-On the desktop, pass the request to the reviewed bundle's planner:
+The desktop runs the bundle's `bin/codex-land --plan ROSTER`
+with the choices on stdin. The plan is not permission to install.
+The desktop asks for a fresh password for the exact identity, choices,
+release, installer and roster. Only the controller has the setup socket.
 
-~~~sh
-bin/codex-land --plan ~/.config/codex-lands/controller.json \
-  < ~/.local/state/codex-lands/profile/land-requests/cad.json
-~~~
+The Linux adapter in `scripts/lands/provision.py` is a separate operator
+install under `/opt/codex-lands/create`. Install reviewed, root-owned
+copies outside all worktrees:
 
-The planner prints a proposal with a fresh ID. It cannot install it.
-Review the exact plan, release, resource limits and Git grants together.
-A local installer must carry out the following steps only after approval:
+- `provision.py` and `site.json` (operator login, control directory, Git
+  author name and email, GitHub login, Rustic profile filename, firewall
+  rules file, guard service and maintenance flag; see the `Site` record)
+- `seed/` (credential-free home templates; `@HOME@` and `@DATA@` expand to
+  private roots), `models.json` (one default model ID per provider) and
+  `router.toml` (OpenRouter settings referring to the published key by path)
+- `lib/websockets` for the operator's worker check
 
-1. Reserve the ID permanently. Reject collisions with current or retired
-   IDs, existing names, accounts, groups, paths, mounts and listeners.
-   Create a locked, unprivileged user with a private group, empty private
-   home, workspace and scratch. Apply the [service isolation](lands.md#local-deployment)
-   and bind only this installation's grants. Use the shared defaults.
-2. Use `initial_access` to seed the limits and choices. Bind the approved
-   provider ceiling separately and enroll the ID with the grant publisher.
-3. For `none`, provide no Git credentials. For `developer`, the operator's
-   Git adapter creates a signing key inside the land and a separate
-   transport identity for it. Register only public signing material;
-   scope transport to approved repositories. Several lands may access
-   the same private repository. Never import a desktop key, forward an
-   agent or share a token. The operator selects the forge and transport.
-4. Check isolation, peer identity, grant filtering, tool policy and Git
-   scope. Recheck the roster under the installer's write lock. Append
-   only `append_after_checks` without changing prior entries. On failure,
-   keep the installation out of the roster and revoke staged access.
-   Retire the request after review; a second request never overwrites it.
+This adapter assumes the managed channel layout, systemd, ID-mapped
+mounts, nftables, a shared GitHub repository login for Developer Git,
+Depot snapshots, a land queue and a Rustic profile. Adapt it at install
+time for a different host. Never execute it from a land mount.
+
+A new land joins the roster only after the worker responds, the selected
+grants and tools check out, and the views and backup are in place. A
+rejected dialog creates nothing. After an allocation failure, check for
+a retained locked account before trying again. Do not recycle an ID or
+delete a home to force a retry.

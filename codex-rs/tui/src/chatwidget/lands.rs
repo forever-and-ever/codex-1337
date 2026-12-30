@@ -1,5 +1,10 @@
 //! A local picker. No server event, text or current thread supplies an action or a path.
+use crate::controller::provision::Action;
+use crate::controller::provision::Receipt;
+use crate::tui::FrameRequester;
 use codex_http_client::land_access::Workers;
+use std::time::Instant;
+use tokio::sync::oneshot::error::TryRecvError;
 
 #[cfg(test)]
 mod tests;
@@ -69,7 +74,8 @@ impl ChatWidget {
                 })
                 .collect(),
             store: access::desktop(),
-            requests: Path::new("/operator/profile/land-requests"),
+            endpoint: Path::new("/operator/create-land"),
+            frames: self.frame_requester.clone(),
         };
         self.bottom_pane.show_view(Box::new(Lands::new(
             catalog,
@@ -87,12 +93,21 @@ struct Land<'a> {
 struct Catalog<'a> {
     lands: Vec<Land<'a>>,
     store: access::Store<'a>,
-    requests: &'a Path,
+    endpoint: &'a Path,
+    frames: FrameRequester,
 }
 
 enum Page {
     Roster,
     Name,
+    Waiting {
+        action: Action,
+        result: provision::Pending,
+    },
+    Ready {
+        name: String,
+        id: String,
+    },
     Add {
         request: Request,
         available: Workers,
@@ -256,6 +271,35 @@ impl Catalog<'_> {
         match page {
             Page::Roster => self.roster(),
             Page::Name => self.name(),
+            Page::Waiting { action, .. } => SelectionViewParams {
+                title: Some(match action {
+                    Action::Create(request) => format!("Creating {}", request.name),
+                    Action::Open { name, .. } => format!("Opening {name}"),
+                }),
+                subtitle: Some(
+                    match action {
+                        Action::Create(_) => {
+                            "Approve on the desktop, then wait for the worker. Esc hides this view."
+                        }
+                        Action::Open { .. } => "Starting a new window…",
+                    }
+                    .into(),
+                ),
+                items: vec![row("Hide")],
+                ..SelectionViewParams::picker()
+            },
+            Page::Ready { name, .. } => SelectionViewParams {
+                title: Some(format!("{name} is ready")),
+                subtitle: Some(format!("In a new terminal: codex --land {name}")),
+                items: vec![
+                    SelectionItem {
+                        require_explicit_confirmation: true,
+                        ..row(format!("Open {name} in a new window"))
+                    },
+                    row("Done"),
+                ],
+                ..SelectionViewParams::picker()
+            },
             Page::Add { request, available } => {
                 let mut params = form(
                     format!("Add land · {}", request.name),
@@ -267,14 +311,15 @@ impl Catalog<'_> {
                     },
                     row(match request.git {
                         Git::None => "Git: No credentials",
-                        Git::Developer => {
-                            "Git: Developer · separate signing and transport credentials"
-                        }
+                        Git::Developer => "Git: Developer · shared repo login, own signing key",
                     }),
                     (available, &request.depot),
-                    "Save request for operator",
+                    "Create land…",
                 );
-                params.subtitle = Some("Start empty with Full Access inside this land.".into());
+                params.subtitle =
+                    Some("Full Access inside an empty land. End selects Create land.".into());
+                // The desktop confirms the entire plan. Keep the choices scrollable here.
+                params.require_full_confirmation = false;
                 params
             }
             Page::Edit {
@@ -340,6 +385,57 @@ impl<'a> Lands<'a> {
         self.rebuild(index, notice);
     }
 
+    fn submit(&mut self, action: Action) {
+        let result = action.start(self.catalog.endpoint, self.catalog.frames.clone());
+        self.page = Page::Waiting { action, result };
+        self.rebuild(0, None);
+    }
+
+    fn finish(&mut self, reply: io::Result<Receipt>) {
+        let Page::Waiting { action, .. } = std::mem::replace(&mut self.page, Page::Roster) else {
+            return;
+        };
+        let message = match (&action, reply) {
+            (Action::Create(request), Ok(Receipt::Ready { id })) => {
+                self.page = Page::Ready {
+                    name: request.name.clone(),
+                    id,
+                };
+                self.rebuild(0, None);
+                return;
+            }
+            (Action::Open { .. }, Ok(Receipt::Opened)) => {
+                self.home(None);
+                return;
+            }
+            (_, Ok(Receipt::Error { message })) => message,
+            (_, Err(e))
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+                ) =>
+            {
+                "Desktop setup unavailable. Reopen Codex on the desktop.".into()
+            }
+            _ => "No confirmation. Check Agents in a new window before retrying.".into(),
+        };
+        match action {
+            Action::Create(request) => {
+                let Ok((available, _)) = self.catalog.store.depot() else {
+                    self.home(Some(message));
+                    return;
+                };
+                let button = WORKERS + available.len();
+                self.page = Page::Add { request, available };
+                self.rebuild(button, Some(message));
+            }
+            Action::Open { name, id } => {
+                self.page = Page::Ready { name, id };
+                self.rebuild(0, Some(message));
+            }
+        }
+    }
+
     fn select(&mut self, selected: usize) -> io::Result<()> {
         let focus = match (&mut self.page, selected) {
             (Page::Roster, index) => {
@@ -395,10 +491,20 @@ impl<'a> Lands<'a> {
                 return Ok(());
             }
             (Page::Add { request, available }, index) if index == WORKERS + available.len() => {
-                let file = request.save(self.catalog.requests)?;
-                self.home(Some(format!(
-                    "For operator review: ~/.local/state/codex-lands/profile/land-requests/{file}"
-                )));
+                let action = Action::Create(request.clone());
+                self.submit(action);
+                return Ok(());
+            }
+            (Page::Ready { name, id }, 0) => {
+                let action = Action::Open {
+                    name: name.clone(),
+                    id: id.clone(),
+                };
+                self.submit(action);
+                return Ok(());
+            }
+            (Page::Waiting { .. } | Page::Ready { .. }, _) => {
+                self.home(None);
                 return Ok(());
             }
             (
@@ -477,6 +583,19 @@ impl BottomPaneView for Lands<'_> {
     }
 
     fn accepts_input_when_disconnected(&self) -> bool {
+        true
+    }
+
+    fn pre_draw_tick(&mut self, _now: Instant) -> bool {
+        let Page::Waiting { result, .. } = &mut self.page else {
+            return false;
+        };
+        let reply = match result.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            Err(TryRecvError::Closed) => Err(io::Error::from(io::ErrorKind::BrokenPipe)),
+            Ok(reply) => reply,
+        };
+        self.finish(reply);
         true
     }
 

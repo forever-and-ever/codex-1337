@@ -49,16 +49,16 @@ Use `/permissions` to change one chat from the next model step.
 Answer any pending prompts separately.
 
 Use [`/lands`](land-access.md) to choose providers, Depot workers and
-new-chat permissions or request another land.
+new-chat permissions or create another land.
 
 Paste images or copy text in the terminal. A click can open a web URL
 or show a read-only snapshot of a project text file in a separate terminal.
-The worker has no desktop connection. To request installation of a single
+Every managed land can propose an install. To request a single
 executable, run `land-install FILE [--name NAME]` in the land. The operator
 sees the origin, destination and digest before deciding. Approval replaces
 one file under `~/.local/libexec/land-products/LAND/`; it doesn't run it.
-Use [land-deploy](land-deploy.md) for a command on PATH, a user service or
-a Codex channel update.
+Use [land-deploy](land-deploy.md) for a command on PATH or a user service.
+Only the release land can propose a Codex channel update.
 
 `codex --host` opens a separate, full-trust desktop session after a fresh
 password challenge. It can use ChatGPT and OpenRouter where enrolled.

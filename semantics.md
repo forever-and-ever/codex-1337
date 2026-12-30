@@ -141,11 +141,19 @@ initially Full Access, limited by the operator and execution policy. Full
 Access ends at the land boundary. Changing the default does not change
 an existing chat, a selected preset or any shared preference.
 
-A request to add a land names it, selects providers and Depot workers, and asks for developer
-Git access or none. It authorizes no action. Only an operator may approve
-the fixed installation plan, assign a fresh identity and append the land
-after isolation checks. Start empty. Developer installations may share
-repository access, never signing keys or transport credentials.
+Creating a land is an operator action, not an access edit. A live
+controller may propose a name, providers, Depot workers and developer Git
+or none. An offer has no authority. One approval binds the fresh identity,
+choices, roster and release. Reject collisions and stale offers. Start
+empty; append to the roster only after isolation and readiness checks.
+A pending, failed or interrupted installation is not a destination.
+A running controller keeps its pinned routes. Opening the result starts
+a new controller by explicit choice.
+
+Developer Git uses the operator's shared repository login and a fresh
+signing key per land. No desktop signing or account-management credential
+enters the land. Every managed land may propose desktop installations,
+independent of Git. Only the designated release land may propose Codex.
 
 ## Internal data controls
 

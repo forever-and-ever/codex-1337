@@ -132,6 +132,7 @@ if [ ! -d "$payload" ]; then
         verify --lands
         python3 -B "$root/scripts/lands/grants_trial.py" "$CARGO_TARGET_DIR/local/codex-land-grants"
         python3 -B "$root/scripts/lands/test_page_reader.py"
+        python3 -B "$root/scripts/lands/provision_trial.py" "$CARGO_TARGET_DIR/local/codex-land"
     else
         verify
     fi

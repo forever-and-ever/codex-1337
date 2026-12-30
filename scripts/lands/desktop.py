@@ -1,6 +1,7 @@
 #!/usr/bin/python3 -ISB
 """Launch the trusted terminal. A click may open a URL or view one project file."""
 
+import hashlib
 import json
 import os
 import re
@@ -137,6 +138,161 @@ def serve(
                     pass
 
 
+# Only the terminal controller receives this socket. File links and model
+# output cannot select operations on it.
+FACTORY = Path("/opt/codex-lands/create")
+ROSTER = HOME / ".config/codex-lands/controller.json"
+
+
+def unavailable(message: str) -> dict[str, str]:
+    return {"status": "error", "message": message}
+
+
+def offer(request: dict) -> dict[str, str]:
+    # Snapshot the roster before planning. The installer compares it again
+    # under the publication lock, after the operator decides.
+    installer = FACTORY / "provision.py"
+    if not installer.is_file():
+        return unavailable("Land creation is not installed on this desktop.")
+    roster = ROSTER.read_bytes()
+    raw = json.dumps(request).encode()
+    plan = subprocess.run(
+        [PACKAGE / "bin/codex-land", "--plan", ROSTER],
+        input=raw,
+        capture_output=True,
+        cwd=HOME,
+        timeout=15,
+        check=False,
+    )
+    if plan.returncode:
+        return unavailable("Check the land name and choices. Names must be unique.")
+    spec = json.loads(plan.stdout)
+    target = spec["append_after_checks"]
+    access = spec["initial_access"]
+    developer = spec["git"]["mode"] == "developer"
+    label = target["label"]
+    providers = ",".join(k for k, v in access["providers"].items() if v)
+    depot = ",".join(access["depot"])
+    login = spec["locked_user"]
+    if not providers:
+        return unavailable("Choose a provider before creating the land.")
+    if ROSTER.read_bytes() != roster:
+        return unavailable(
+            "The land list changed. Reopen Codex before creating a land."
+        )
+    git = (
+        "Shared GitHub repo login; register a new public signing key."
+        if developer
+        else "No Git credentials."
+    )
+    reason = (
+        f"Create {label} as {login} with Full Access inside its own home. "
+        f"Providers: {providers}. Depot: {depot or 'none'}. {git} "
+        "Install services, storage, desktop view, backup and Slurm. "
+        "Desktop installs require separate approval."
+    )
+    result = subprocess.run(
+        [
+            HOME / ".local/bin/codex-sudo",
+            "--reason",
+            reason,
+            "--",
+            "/usr/bin/python3",
+            "-ISB",
+            installer,
+            "create",
+            label,
+            target["id"],
+            providers,
+            depot or "-",
+            spec["git"]["mode"],
+            hashlib.sha256(roster).hexdigest(),
+            PACKAGE.name,
+            hashlib.sha256(
+                installer.read_bytes() + (FACTORY / "site.json").read_bytes()
+            ).hexdigest(),
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        cwd=HOME,
+        start_new_session=True,
+        check=False,
+    )
+    # The roster commit, not a successful dialog or a zero exit, is the receipt.
+    if json.loads(ROSTER.read_bytes()) == [*json.loads(roster), target]:
+        return {"status": "ready", "id": target["id"]}
+    for line in result.stdout.decode(errors="replace").splitlines():
+        if line.startswith("Stopped: ") and line.isprintable():
+            return unavailable(line[:240])
+    if result.returncode:
+        return unavailable("No land created. Check desktop approval and try again.")
+    return unavailable("No confirmation. Check Agents in a new window before retrying.")
+
+
+def setup(listener: socket.socket) -> None:
+    created: dict[str, str] = {}
+    while True:
+        try:
+            client, _ = listener.accept()
+        except OSError:
+            return
+        with client:
+            client.settimeout(5)
+            try:
+                with client.makefile("rb") as stream:
+                    raw = stream.read(4097)
+                if len(raw) > 4096:
+                    raise ValueError("oversized request")
+                match json.loads(raw):
+                    case {"create": dict() as request}:
+                        reply = offer(request)
+                        if reply["status"] == "ready":
+                            created[reply["id"]] = request["name"]
+                    case {"open": {"name": str() as name, "id": str() as key}} if (
+                        created.get(key) == name
+                    ):
+                        if not any(
+                            row["label"] == name and row["id"] == key
+                            for row in json.loads(ROSTER.read_bytes())
+                        ):
+                            raise ValueError("installation changed")
+                        child = subprocess.Popen(
+                            [
+                                "/usr/bin/alacritty",
+                                "-e",
+                                HOME / ".local/bin/codex",
+                                "--land",
+                                name,
+                            ],
+                            cwd=HOME,
+                            stdin=subprocess.DEVNULL,
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            start_new_session=True,
+                        )
+                        threading.Thread(target=child.wait, daemon=True).start()
+                        del created[key]
+                        reply = {"status": "opened"}
+                    case _:
+                        raise ValueError("unknown action")
+            except (
+                OSError,
+                ValueError,
+                KeyError,
+                TypeError,
+                RecursionError,
+                subprocess.SubprocessError,
+            ):
+                reply = unavailable(
+                    "Desktop setup failed. Check the installation in a new window."
+                )
+            try:
+                client.sendall(json.dumps(reply).encode())
+            except OSError:
+                pass
+
+
 def launch(arguments: list[str]) -> int:
     if arguments[:1] == ["--host"]:
         # Host is never a row in Agents. No login, configuration or inherited
@@ -174,7 +330,11 @@ def launch(arguments: list[str]) -> int:
     with (
         tempfile.TemporaryDirectory(prefix="codex-ui-", dir=runtime) as scratch,
         socket.socket(socket.AF_UNIX) as listener,
+        socket.socket(socket.AF_UNIX) as creation,
     ):
+        creation.bind(str(Path(scratch) / "create-land"))
+        creation.listen(2)
+        threading.Thread(target=setup, args=(creation,), daemon=True).start()
         listener.bind(str(Path(scratch) / "open"))
         listener.listen(8)
         threading.Thread(
