@@ -104,6 +104,7 @@ if [ ! -d "$payload" ]; then
 
     # Published bundles always use the pinned, checked pair.
     unset RUSTY_V8_ARCHIVE RUSTY_V8_SRC_BINDING_PATH V8_FROM_SOURCE
+    python3 "$root/scripts/check_removed_capabilities.py" --check
     python3 "$root/scripts/check_crate_graph.py"
     # Native build scripts can canonicalize separately mounted registry and Git caches.
     cargo_home="${CARGO_HOME:-$HOME/.cargo}"

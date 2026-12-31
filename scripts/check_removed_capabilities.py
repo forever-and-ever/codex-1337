@@ -19,6 +19,9 @@ CUT_PREFIXES = (
     "codex-rs/analytics/src/reducer",
     "codex-rs/analytics/src/scoped_delivery",
     "codex-rs/app-server/src/analytics_utils",
+    "codex-rs/app-server/src/turn_cost_worker",
+    "codex-rs/backend-client/src/client/chatgpt_turn_cost",
+    "codex-rs/backend-client/src/client/turn_usage",
     "codex-rs/ext/git-attribution/",
     "codex-rs/utils/git-discovery/",
     "codex-rs/core/src/tools/tool_namespaces_info",
@@ -114,6 +117,7 @@ IMPORT_REFERENCE = re.compile(
 )
 CUT_REFERENCES = re.compile(
     r"/codex/analytics-events|/(?:api/codex|wham)/settings/user\b"
+    r"|\b(?:TurnCostWorker|turn_cost_worker)\b|analytics/codex/turn-costs"
     r"|\b(?:codex_git_attribution|codex_utils_git_discovery|GitEnrichmentPolicy)\b|"
     r"\b(?:ambient_pet|tui_pet|pet_picker|pet_selection)\w*|\btextarea_right_reserve\b"
     r"|\b(?:TuiPetAnchor|PetSelected|PetDisabled|PetPreview\w*|ConfiguredPetLoaded)\b"

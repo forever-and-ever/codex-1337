@@ -112,7 +112,6 @@ async fn interrupt_reply_waits_for_the_requested_turn(
         ThreadStateManager::new(),
         ThreadWatchManager::new(),
         watcher.clone(),
-        /*turn_cost_worker*/ None,
     );
     let request_id = |id| ConnectionRequestId {
         connection_id,

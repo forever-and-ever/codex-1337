@@ -174,7 +174,6 @@ pub(crate) struct TurnRequestProcessor {
     thread_watch_manager: ThreadWatchManager,
     steer_recency_writer: Arc<Semaphore>,
     skills_watcher: Arc<SkillsWatcher>,
-    turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
     openrouter_key_cache: openrouter::KeyStatusCache,
 }
 
@@ -234,7 +233,6 @@ impl TurnRequestProcessor {
         thread_state_manager: ThreadStateManager,
         thread_watch_manager: ThreadWatchManager,
         skills_watcher: Arc<SkillsWatcher>,
-        turn_cost_worker: Option<crate::turn_cost_worker::TurnCostWorkerHandle>,
     ) -> Self {
         Self {
             thread_manager,
@@ -248,7 +246,6 @@ impl TurnRequestProcessor {
             thread_watch_manager,
             steer_recency_writer: Arc::new(Semaphore::new(/*permits*/ 1)),
             skills_watcher,
-            turn_cost_worker,
             openrouter_key_cache: Default::default(),
         }
     }
@@ -1964,7 +1961,6 @@ impl TurnRequestProcessor {
             thread_watch_manager: self.thread_watch_manager.clone(),
             codex_home: self.config.codex_home.to_path_buf(),
             skills_watcher: Arc::clone(&self.skills_watcher),
-            turn_cost_worker: self.turn_cost_worker.clone(),
         }
     }
 

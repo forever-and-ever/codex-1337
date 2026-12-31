@@ -39,7 +39,7 @@ async fn native_counts_follow_completed_messages_without_request_replay(
     const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
     let server = responses::start_mock_server().await;
-    mock_server::run(&[&server], async {
+    Box::pin(mock_server::run(&[&server], async {
         let mut events = vec![responses::ev_response_created("response-1")];
         for (id, text, phase, count) in [
             ("partial", "Partial.", "partial_answer", 0),
@@ -142,7 +142,7 @@ async fn native_counts_follow_completed_messages_without_request_replay(
             vec![(json!("Partial."), None), (json!("Done."), None)]
         );
         Ok(())
-    })
+    }))
     .await
 }
 
