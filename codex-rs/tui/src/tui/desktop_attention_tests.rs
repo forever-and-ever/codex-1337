@@ -138,6 +138,18 @@ async fn desktop_attention_recovers_on_input_and_fails_open() {
         tui.presentation_mode(),
         super::super::PresentationMode::Normal
     );
+    // Lands can receive terminal focus events without an i3 visibility observer.
+    tui.set_desktop_attention(DesktopAttention::default());
+    tui.terminal_focused
+        .store(false, std::sync::atomic::Ordering::Relaxed);
+    tui.reconcile_presentation();
+    assert_eq!(
+        tui.presentation_mode(),
+        super::super::PresentationMode::Peripheral
+    );
+    tui.terminal_focused
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+
     tui.ssh_status_motion = Some(crate::motion::MotionMode::Reduced);
     let mut settings = codex_config::types::Tui {
         animations: true,

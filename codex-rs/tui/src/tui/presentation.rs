@@ -73,10 +73,8 @@ impl Tui {
             PresentationMode::Frozen
         } else if self.is_terminal_focused() && self.window_focused != Some(false) {
             PresentationMode::Normal
-        } else if self.window_visible == Some(true) {
-            PresentationMode::Peripheral
         } else {
-            PresentationMode::Reduced
+            PresentationMode::Peripheral
         };
         self.frame_requester.set_mode(mode);
     }

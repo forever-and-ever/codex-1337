@@ -92,8 +92,8 @@ qualified forms.
   (`libshimmer::TICK`, 32 ms), so concurrent motion paints in one frame; it is no
   heartbeat. A glint repaints only the status row over the last full frame and writes the
   cells that changed; a full frame repaints the whole screen. A peripheral window is
-  visible but unfocused: its content coalesces and only its status row moves, glinting
-  every third beat.
+  unfocused but not known to be hidden. Its content coalesces and only its status row
+  moves, glinting every third beat.
 - rest row: the status row's place between turns, kept up so that the composer never jumps.
   It says how the last turn in view ended (Finished, Interrupted or Failed, and Ready before
   one, as on a resumed thread) and carries the engaged shimmer's idle paint, glinting as the
