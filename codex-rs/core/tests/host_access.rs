@@ -27,6 +27,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
     let home = Arc::new(TempDir::new()?);
     let sample = TempDir::new()?;
     let unit = sample.path().join("example.service");
+    let missing = sample.path().join("alternate.service");
     let shown = format!("/files{}", unit.display());
     fs::write(&unit, "[Service]\nExecStart=/usr/bin/false\n")?;
     fs::write(sample.path().join("other.service"), "NOT_SHARED")?;
@@ -45,7 +46,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             sse(vec![ev_response_created("a"), ev_function_call("list", "list_access", "{}"), ev_completed("a")]),
             sse(vec![ev_response_created("b"), ev_assistant_message("reply", "ready"), ev_completed("b")]),
             sse(vec![ev_response_created("absent"), ev_function_call("unknown", "request_file_access", r#"{"paths":[{"reason":"Find logs"}]}"#), ev_completed("absent")]),
-            sse(vec![ev_response_created("files"), ev_function_call("ask", "request_file_access", &json!({"paths":[{"path":unit,"read_only":true,"reason":"Diagnose service"}]}).to_string()), ev_completed("files")]),
+            sse(vec![ev_response_created("files"), ev_function_call("ask", "request_file_access", &json!({"paths":[{"path":unit,"read_only":true,"reason":"Diagnose service"},{"path":missing,"read_only":true,"reason":"Check alternate location"}]}).to_string()), ev_completed("files")]),
             sse(vec![ev_response_created("c"), ev_function_call("read", "read_file", &json!({"path":shown}).to_string()), ev_completed("c")]),
             sse(vec![ev_response_created("extra"), ev_function_call("extra", "request_file_access", &json!({"paths":[{"path":"/example/missing.log","reason":"Read service logs"}]}).to_string()), ev_completed("extra")]),
             sse(vec![ev_response_created("d"), ev_assistant_message("summary", "The service exits unsuccessfully."), ev_completed("d")]),
@@ -61,7 +62,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         let approve = async {
             tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
             let grants = family.review()?;
-            assert_eq!(grants.rows().len(), 1);
+            assert_eq!(grants.rows().len(), 2);
             assert_eq!(grants.rows()[0].path(), unit);
             grants.apply("Read first.")?;
             tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
@@ -145,6 +146,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             serde_json::from_str::<serde_json::Value>(&reply)?,
             json!({
                 "decision":"approved", "note":"Read first.",
+                "errors":[{"path":missing,"error":"Not found."}],
                 "granted":[{"path":shown,"tree":false,"write":false}]
             })
         );

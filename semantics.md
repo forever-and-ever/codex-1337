@@ -70,15 +70,18 @@ unconfined shell. Fixed batch grants keep their named handles and policy.
 Do not disclose the sources of previously approved private handles on
 upgrade; only an explicit selection may publish their paths.
 
-For a request, let T be the displayed table and E the retained rows of
-the request, resolved to inspected objects and edited rights. Approval
-requires nonempty E. Commit T overridden by E, then report exactly E as
-projected paths, including repeated grants. An existing grant cannot
-silently change objects. Omitting a row never revokes access, including access
-through an existing tree. Denial changes nothing and reports no grants.
-Both decisions carry the operator's note, if any. Deferral, cancellation
-and failed validation are not decisions. Only explicit management edits
-replace the table. Listing access always projects the whole current table.
+Approval requires at least one retained request row. Partition the displayed
+rows into grants G and errors E. Apply exactly G as one override of the
+displayed table, then report G as projected paths (including repeated grants)
+and each error against the original requested path. If G is empty, report
+the errors without editing the table. Errors disclose no other paths.
+Removed rows and denials report neither grants nor errors. None of these
+omissions revoke existing access, including access through a tree.
+
+An existing grant cannot silently change objects. A failed commit, deferral
+or cancellation is not a decision. Approval and denial carry the operator's
+note, if any. Only explicit management edits replace the table. Listing
+access always projects the whole current table.
 
 A grant identifies one file or tree on one mount. Include future ordinary
 children of a tree. Exclude first mount boundaries **both** at selection

@@ -230,21 +230,23 @@ def inspect(path: Path, scope: dict) -> dict:
 
 def preview(path: str, scope: dict) -> dict | str:
     if not path.startswith("/") or path.startswith("//") or ".." in Path(path).parts:
-        return "Enter an absolute path without '..'."
+        return "invalid_path"
     try:
         return inspect(Path(path), scope)
-    except (FileNotFoundError, NotADirectoryError):
-        return "Not found. Enter to edit or Del to remove."
+    except FileNotFoundError:
+        return "missing"
+    except NotADirectoryError:
+        return "not_directory"
     except IndirectPath:
-        return "Symlink in path. Choose the real location."
+        return "symlink"
     except ControllerState:
-        return "Active Host profile. Select a different location."
+        return "controller"
     except PermissionError:
-        return "Your account cannot read this path."
+        return "unreadable"
     except (ValueError, OSError):
         if scope["kind"] == "batch":
-            return "Unavailable or protected."
-        return "Cannot bind this object. Choose a regular file or folder."
+            return "protected"
+        return "unbindable"
 
 
 def seal(plan: dict) -> NoReturn:

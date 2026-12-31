@@ -138,14 +138,19 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
         area: Rect::new(0, 0, 98, 26),
     };
 
-    let pending = family.request(vec![row(&docs, true)])?;
-    ui.open(family).await;
+    let absent = dir.path().join("absent.txt");
+    let pending = family.request(vec![row(&absent, true), row(&docs, true)])?;
+    let guesses = ui.open(family).await;
+    assert!(guesses.contains("Approve 1 + send 1 error"), "{guesses}");
     ui.click("Approve 1");
     ui.wait("").await;
     let doc = json!({"path":mirror(&docs), "tree":false, "write":false});
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
-        json!({"decision":"approved","granted":[doc]})
+        json!({
+            "decision":"approved","granted":[doc],
+            "errors":[{"path":absent,"error":"Not found."}]
+        })
     );
 
     let pending = family.request(vec![row(&src, false)])?;
@@ -197,22 +202,35 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
             "decision":"approved","granted":[{"path":mirror(&docs),"tree":false,"write":true}]
         })
     );
-    let absent = dir.path().join("absent.txt");
     let pending = family.request(vec![row(&absent, true)])?;
     let choose = ui.open(family).await;
     assert!(
         choose.contains("absent.txt")
             && choose.contains("Not found")
-            && choose.contains("Approve 1"),
+            && choose.contains("Send errors"),
         "{choose}"
     );
+    // An absent guess must not become a grant if the file appears before approval.
+    fs::write(&absent, "late")?;
     ui.key(Char('a'));
-    assert!(family.waiting());
+    ui.wait("").await;
+    assert_eq!(
+        serde_json::to_value(pending.answer().await?)?,
+        json!({
+            "decision":"approved","granted":[],
+            "errors":[{"path":absent,"error":"Not found."}]
+        })
+    );
+    assert_eq!(family.handles()?.len(), 3);
+    fs::remove_file(&absent)?;
+
+    let pending = family.request(vec![row(&absent, true)])?;
+    ui.open(family).await;
     ui.key(Esc);
     assert!(family.waiting());
     ui.open(family).await;
     ui.key(Delete);
-    assert!(!ui.render().contains("Approve 0"));
+    assert!(!ui.render().contains("Send errors"));
     ui.key(Char('a'));
     ui.key(Char('u'));
     ui.key(Char('f'));
@@ -291,7 +309,11 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     );
     let pending = family.request(many)?;
     ui.area = Rect::new(0, 0, 44, 15);
-    ui.open(family).await;
+    let list = ui.open(family).await;
+    assert!(
+        list.contains("Approve 1 + 15 errors") && list.contains("Deny") && list.contains('?'),
+        "{list}"
+    );
     ui.pointer("entry-0", MouseEventKind::ScrollDown);
     assert!(ui.render().contains("2/16"));
     ui.key(End);

@@ -70,6 +70,12 @@ pub struct Substitution {
     granted: String,
 }
 
+#[derive(Debug, Serialize)]
+pub struct FileError {
+    path: String,
+    error: &'static str,
+}
+
 /// This is the entire decision surface visible to the requester.
 #[derive(Debug, Serialize)]
 #[serde(tag = "decision", rename_all = "lowercase")]
@@ -80,6 +86,8 @@ pub enum Decision {
         granted: Vec<Handle>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
         substituted: Vec<Substitution>,
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        errors: Vec<FileError>,
     },
     Denied {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -150,7 +158,46 @@ enum Source {
 #[derive(Clone)]
 struct Unavailable {
     path: PathBuf,
-    message: String,
+    message: &'static str,
+}
+
+enum Issue<'a> {
+    Lookup(&'static str),
+    ReadOnly,
+    Changed,
+    Covered(&'a Grant),
+    Contains(&'a Path),
+    Overlap(&'a Path),
+}
+
+impl Issue<'_> {
+    fn reason(&self) -> &'static str {
+        match self {
+            Self::Lookup(reason) => reason,
+            Self::ReadOnly => "Read-only.",
+            Self::Changed => "Previously shared file changed.",
+            Self::Covered(_) => "Already shared through a folder.",
+            Self::Contains(_) => "Overlaps an existing grant.",
+            Self::Overlap(_) => "Overlaps another request row.",
+        }
+    }
+
+    fn operator_message(&self) -> String {
+        match self {
+            Self::Lookup(reason) => (*reason).into(),
+            Self::ReadOnly => "Read-only. Press Space for [r].".into(),
+            Self::Changed => "File changed. Select it again in /access.".into(),
+            Self::Covered(old) => {
+                let mode = if old.write { "rw" } else { "r" };
+                format!("Already shared via {} [{mode}].", old.path().display())
+            }
+            Self::Contains(path) => format!(
+                "Overlaps {}. Edit existing access in /access.",
+                path.display()
+            ),
+            Self::Overlap(path) => format!("Overlaps {}. Keep one row.", path.display()),
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -352,7 +399,7 @@ impl Draft {
         let binding = row
             .target
             .as_ref()
-            .map_err(|e| anyhow::Error::msg(e.message.clone()))?;
+            .map_err(|e| anyhow::Error::msg(e.message))?;
         launch::current_cuts(self.family, binding)
     }
 
@@ -413,47 +460,51 @@ impl Draft {
         Ok(())
     }
 
-    /// Preview and commit use the same check. Dropping or substituting a
-    /// requested path cannot remove an existing grant.
-    pub fn issue(&self, index: usize) -> Option<String> {
-        let row = self.rows.get(index)?;
-        let binding = match &row.target {
-            Ok(binding) => binding,
-            Err(error) => return Some(error.message.clone()),
-        };
+    /// Only the operator sees the paths behind conflicts.
+    fn check(&self, index: usize) -> Result<&Binding, Issue<'_>> {
+        let row = &self.rows[index];
+        let binding = row.target.as_ref().map_err(|e| Issue::Lookup(e.message))?;
         if row.write && binding.read_only {
-            return Some("Read-only. Press Space for [r].".into());
+            return Err(Issue::ReadOnly);
         }
-        let overlaps = |b: &Binding| b.covers(&binding.path) || binding.covers(&b.path);
         if self.requesting() {
             for old in self.original().values() {
                 if old.path() == row.path() {
                     if &old.binding != binding {
-                        return Some("File changed. Select it again in /access.".into());
+                        return Err(Issue::Changed);
                     }
                 } else if old.binding.covers(&binding.path) {
-                    let mode = if old.write { "rw" } else { "r" };
-                    return Some(format!(
-                        "Already shared via {} [{mode}].",
-                        old.path().display()
-                    ));
+                    return Err(Issue::Covered(old));
                 } else if binding.covers(old.path()) {
-                    return Some(format!(
-                        "Overlaps {}. Edit existing access in /access.",
-                        old.path().display()
-                    ));
+                    return Err(Issue::Contains(old.path()));
                 }
             }
         }
-        self.rows
+        let overlaps = |b: &Binding| b.covers(&binding.path) || binding.covers(&b.path);
+        if let Some((_, other)) = self
+            .rows
             .iter()
             .enumerate()
             .find(|(i, other)| *i != index && other.target.as_ref().is_ok_and(overlaps))
-            .map(|(_, other)| format!("Overlaps {}. Keep one row.", other.path().display()))
+        {
+            return Err(Issue::Overlap(other.path()));
+        }
+        Ok(binding)
+    }
+
+    pub fn issue(&self, index: usize) -> Option<String> {
+        self.rows.get(index)?;
+        self.check(index).err().map(|e| e.operator_message())
+    }
+
+    pub fn grant_count(&self) -> usize {
+        (0..self.rows.len())
+            .filter(|&i| self.check(i).is_ok())
+            .count()
     }
 
     pub fn first_issue(&self) -> Option<usize> {
-        (0..self.rows.len()).find(|&index| self.issue(index).is_some())
+        (0..self.rows.len()).find(|&index| self.check(index).is_err())
     }
 
     pub fn apply(&self, note: &str) -> Result<()> {
@@ -463,40 +514,45 @@ impl Draft {
         } else {
             Table::default()
         };
-        let mut keys = Vec::with_capacity(self.rows.len());
+        let mut validate = Vec::new();
+        let mut granted = Vec::new();
+        let mut substituted = Vec::new();
+        let mut errors = Vec::new();
         for (index, row) in self.rows.iter().enumerate() {
-            if let Some(error) = self.issue(index) {
-                anyhow::bail!("{}: {error}", row.path().display());
-            }
+            let binding = match self.check(index) {
+                Ok(binding) => binding,
+                Err(issue) => {
+                    let Some(asked) = row.suggestion() else {
+                        anyhow::bail!("{}: {}", row.path().display(), issue.operator_message());
+                    };
+                    errors.push(FileError {
+                        path: asked.path.clone(),
+                        error: issue.reason(),
+                    });
+                    continue;
+                }
+            };
+            let key = row.key()?;
+            let grant = Grant {
+                binding: binding.clone(),
+                write: row.write,
+            };
             if self.requesting() {
                 proposed.grants.retain(|_, old| old.path() != row.path());
+                let handle = grant.handle(key);
+                substituted.extend(row.substitution(&handle));
+                granted.push(handle);
             }
-            let key = row.key()?;
-            keys.push(key);
-            proposed.grants.insert(
-                key.to_owned(),
-                Grant {
-                    binding: row
-                        .target
-                        .clone()
-                        .map_err(|error| anyhow::Error::msg(error.message))?,
-                    write: row.write,
-                },
-            );
+            if self.requesting() || self.original().get(key) != Some(&grant) {
+                validate.push(key);
+            }
+            proposed.grants.insert(key.to_owned(), grant);
         }
         ensure!(proposed.grants.len() <= 64, "At most 64 paths per family.");
         ensure!(self.current(), "The request changed. Reopen /access.");
-        // A pure revocation must remain possible even if a source has disappeared.
-        if self.requesting()
-            || proposed
-                .grants
-                .iter()
-                .any(|(name, grant)| self.original().get(name) != Some(grant))
-        {
-            launch::validate_batch(self.family, &proposed, |name| {
-                self.requesting() && keys.contains(&name)
-                    || self.original().get(name) != proposed.grants.get(name)
-            })?;
+        // Neither a pure revocation nor an error-only reply needs a mount.
+        if !validate.is_empty() {
+            launch::validate_batch(self.family, &proposed, |key| validate.contains(&key))?;
         }
 
         let mut doc = self.family.desk.lock()?;
@@ -512,28 +568,22 @@ impl Draft {
             self.rows.len(),
         )
         .context("File access changed. Reopen /access.")?;
-        let count = proposed.grants.len();
-        let granted: Vec<_> = keys
-            .into_iter()
-            .map(|key| proposed.grants[key].handle(key))
-            .collect();
-        doc.ledger.tables.insert(self.family.id, proposed);
-        self.family.desk.publish(&doc)?;
-        for (id, n) in self.family.desk.counts().values_mut() {
-            if *id == self.family.id {
-                *n = count;
+        if !self.requesting() || !granted.is_empty() {
+            let count = proposed.grants.len();
+            doc.ledger.tables.insert(self.family.id, proposed);
+            self.family.desk.publish(&doc)?;
+            for (id, n) in self.family.desk.counts().values_mut() {
+                if *id == self.family.id {
+                    *n = count;
+                }
             }
         }
         if let Some(p) = pending.remove(&self.family.id) {
             let _ = p.sender.send(Decision::Approved {
                 note: message(note),
-                substituted: self
-                    .rows
-                    .iter()
-                    .zip(&granted)
-                    .filter_map(|(row, handle)| row.substitution(handle))
-                    .collect(),
                 granted,
+                substituted,
+                errors,
             });
         }
         Ok(())

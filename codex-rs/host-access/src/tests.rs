@@ -88,15 +88,26 @@ async fn only_a_live_family_decision_releases_a_command() -> Result<()> {
     manual.apply("")?;
     assert_eq!(parent.handles()?[0].path, file);
     let stale = parent.review()?;
-    let pending = ask()?;
+    let pending = branch.request(vec![
+        Suggestion {
+            reason: "inspect link".into(),
+            path: indirect.display().to_string(),
+            read_only: true,
+        },
+        Suggestion {
+            reason: "inspect build".into(),
+            path: proposal.clone(),
+            read_only: false,
+        },
+    ])?;
     let mut review = parent.review()?;
-    assert!(review.apply("").is_err());
-    review.select(0, &tree)?;
+    review.select(1, &tree)?;
     review.apply("Only the project.")?;
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
         serde_json::json!({
             "decision":"approved", "note":"Only the project.",
+            "errors":[{"path":indirect,"error":"Symlink in path. Choose the real location."}],
             "substituted":[{"requested":proposal,"granted":project}],
             "granted":[{"path":project, "tree":true, "write":true}]
         })
@@ -111,13 +122,27 @@ async fn only_a_live_family_decision_releases_a_command() -> Result<()> {
     drop(canceled);
     assert!(old.apply("").is_err());
 
-    let covered = branch.request(vec![Suggestion {
-        reason: "Review just this file".into(),
-        path: tree.join("read").display().to_string(),
-        read_only: true,
-    }])?;
+    let covered = || {
+        branch.request(vec![Suggestion {
+            reason: "Review just this file".into(),
+            path: tree.join("read").display().to_string(),
+            read_only: true,
+        }])
+    };
+    let before = parent.review()?;
+    let pending = covered()?;
+    parent.review()?.apply("Already there.")?;
+    assert_eq!(
+        serde_json::to_value(pending.answer().await?)?,
+        serde_json::json!({
+            "decision":"approved","granted":[],"note":"Already there.",
+            "errors":[{"path":tree.join("read"),"error":"Already shared through a folder."}]
+        })
+    );
+    // An error-only decision leaves the table revision alone.
+    before.apply("")?;
+    let covered = covered()?;
     let mut draft = parent.review()?;
-    assert!(draft.apply("").is_err());
     draft.remove(0);
     assert_eq!(draft.retained(), Some(tree.as_path()));
     assert!(draft.apply("").is_err());

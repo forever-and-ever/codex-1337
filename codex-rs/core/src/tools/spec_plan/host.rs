@@ -245,7 +245,7 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                     Some(false.into()),
                 );
                 (
-                    "Request 1–16 desktop paths. Returns approved or denied, any note, granted paths under /files and any substitutions. Use list_access for all grants.",
+                    "Request 1–16 desktop paths. Returns approved or denied, any note, grants under /files, substitutions and per-path errors. Approval can return only errors. Use list_access for all grants.",
                     BTreeMap::from([("paths".into(), JsonSchema::array(row, None))]),
                     vec!["paths".into()],
                 )

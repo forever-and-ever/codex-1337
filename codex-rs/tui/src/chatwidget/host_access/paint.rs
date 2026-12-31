@@ -164,12 +164,22 @@ impl Canvas<'_> {
     fn actions(&mut self, y: u16, draft: &Draft) {
         let request = draft.requesting();
         let n = draft.rows().len();
-        let compact = self.inner.width < 39;
+        let compact = self.inner.width < 49;
         let mut x = 0;
         if !request || n > 0 {
-            let blocked = draft.first_issue().is_some();
+            let blocked = !request && draft.first_issue().is_some();
             let label = if request {
-                format!("Approve {n}")
+                let grants = draft.grant_count();
+                let errors = n - grants;
+                if grants == 0 {
+                    "Send errors".into()
+                } else if errors > 0 && self.inner.width >= 34 {
+                    let noun = if errors == 1 { "error" } else { "errors" };
+                    let verb = if self.inner.width >= 39 { "send " } else { "" };
+                    format!("Approve {grants} + {verb}{errors} {noun}")
+                } else {
+                    format!("Approve {grants}")
+                }
             } else {
                 "Apply".into()
             };
@@ -312,9 +322,14 @@ impl Editor {
             );
         }
         let issue = issue.or_else(|| {
-            draft
-                .first_issue()
-                .map(|_| "Edit or remove rows marked !".to_owned())
+            if draft.requesting() {
+                (width < 34 && draft.first_issue().is_some())
+                    .then(|| "! Errors go to agent".to_owned())
+            } else {
+                draft
+                    .first_issue()
+                    .map(|_| "Edit or remove rows marked !".to_owned())
+            }
         });
         if let Some(error) = self.error.as_ref().or(issue.as_ref()) {
             lines.extend(

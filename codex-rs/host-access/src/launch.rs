@@ -138,10 +138,39 @@ fn batch_startup_paths() -> Result<Vec<PathBuf>> {
 #[serde(untagged)]
 enum Inspection {
     Found(Binding),
-    Unavailable(String),
+    Unavailable(LookupFailure),
 }
 
-fn probe(paths: &[&Path], scope: &Scope) -> Result<Vec<Result<Binding, String>>> {
+// Only these path-free diagnostics may leave the controller on approval.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum LookupFailure {
+    InvalidPath,
+    Missing,
+    NotDirectory,
+    Symlink,
+    Controller,
+    Unreadable,
+    Protected,
+    Unbindable,
+}
+
+impl LookupFailure {
+    fn message(self) -> &'static str {
+        match self {
+            Self::InvalidPath => "Enter an absolute path without '..'.",
+            Self::Missing => "Not found.",
+            Self::NotDirectory => "A path component is not a directory.",
+            Self::Symlink => "Symlink in path. Choose the real location.",
+            Self::Controller => "Active Host profile. Select a different location.",
+            Self::Unreadable => "Your account cannot read this path.",
+            Self::Protected => "Unavailable or protected.",
+            Self::Unbindable => "Cannot bind this object. Choose a regular file or folder.",
+        }
+    }
+}
+
+fn probe(paths: &[&Path], scope: &Scope) -> Result<Vec<Result<Binding, &'static str>>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -165,16 +194,19 @@ fn probe(paths: &[&Path], scope: &Scope) -> Result<Vec<Result<Binding, String>>>
                 ensure!(binding.path == *path, "Unexpected file binding");
                 Ok(Ok(binding))
             }
-            Inspection::Unavailable(error) => Ok(Err(error)),
+            Inspection::Unavailable(error) => Ok(Err(error.message())),
         })
         .collect()
 }
 
-pub(super) fn lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, String>>> {
+pub(super) fn lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, &'static str>>> {
     probe(paths, &Scope::interactive(root)?)
 }
 
-pub(super) fn batch_lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, String>>> {
+pub(super) fn batch_lookup(
+    root: &Path,
+    paths: &[&Path],
+) -> Result<Vec<Result<Binding, &'static str>>> {
     probe(paths, &Scope::batch(root)?)
 }
 

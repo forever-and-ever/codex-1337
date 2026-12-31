@@ -701,8 +701,9 @@ the request pending; reopen it with `/access`.
 - **Space** switches between read-only `[r]` and read/write `[rw]`.
   Requests start read/write unless the agent asks for less. **Del** drops
   a request row; **U** undoes it. Dropping a row never revokes access.
-- **!** marks a row that blocks approval. **A** jumps to the first one.
-  Fix it or remove it. **?** shows the full path and exclusions.
+- **A** skips rows marked **!** and sends the agent each error with the
+  path it requested. Use **Del** to omit a row without reporting the error.
+  **?** shows the full path and exclusions.
 
 After the first message, use `/access` without a pending request to manage
 the shared table. **+** takes a desktop path, **Del** revokes it and **A**

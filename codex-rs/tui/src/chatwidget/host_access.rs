@@ -271,7 +271,9 @@ impl Editor {
         match action {
             Action::Back => self.back(),
             Action::Approve if painted.offers(action) => {
-                if let Some(index) = draft.first_issue() {
+                if !draft.requesting()
+                    && let Some(index) = draft.first_issue()
+                {
                     self.selected = index;
                     self.error = draft.issue(index);
                     return;
