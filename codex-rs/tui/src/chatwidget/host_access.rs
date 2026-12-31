@@ -1,36 +1,50 @@
-//! Only the live terminal can turn a path suggestion into a family grant.
+//! The list is the transaction. No keyboard or pointer event can approve a
+//! location while it is being entered, or an edit that hasn't been drawn.
+mod paint;
+mod picker;
+#[cfg(test)]
+mod tests;
+
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::path::Path;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Instant;
 
-use anyhow::Context;
 use anyhow::Result;
 use codex_host_access::Draft;
 use codex_host_access::Family;
-use codex_host_access::Grant;
 use codex_install_context::host_session;
+use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
 use crossterm::event::KeyEventKind;
-use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use crossterm::event::KeyModifiers;
+use crossterm::event::MouseButton;
+use crossterm::event::MouseEvent;
+use crossterm::event::MouseEventKind;
 use tokio::sync::broadcast::error::RecvError;
+use tokio::sync::oneshot;
 use tokio_util::task::AbortOnDropHandle;
-
-#[cfg(test)]
-mod tests;
 
 use super::ChatWidget;
 use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
-use crate::bottom_pane::ListSelectionView;
-use crate::bottom_pane::SelectionItem;
-use crate::bottom_pane::SelectionViewParams;
 use crate::bottom_pane::TextArea;
-use crate::bottom_pane::popup_consts::picker_hint_line_for_keymap;
+use crate::bottom_pane::ViewPresentation;
 use crate::keymap::KeymapContextSet;
-use crate::keymap::ListKeymap;
-use crate::render::renderable::Renderable;
+use crate::terminal_program_status::ProgramStatusKind;
+use crate::tui::FrameRequester;
+
+use paint::Painted;
+use picker::Location;
+use picker::Picker;
+
+const VIEW: &str = "host-files";
+
+pub(crate) type FilePointer = Rc<Cell<Option<MouseEvent>>>;
 
 pub(crate) fn listen(tx: &AppEventSender) -> Option<AbortOnDropHandle<()>> {
     host_session::active().then(|| {
@@ -75,497 +89,539 @@ impl ChatWidget {
             self.frame_requester.schedule_frame();
             return;
         }
-        match Editor::new(
+        self.show_file_access(family);
+    }
+
+    fn show_file_access(&mut self, family: Family) {
+        let pointer = FilePointer::default();
+        self.bottom_pane.file_pointer = Rc::downgrade(&pointer);
+        self.bottom_pane.show_view(Box::new(Editor::new(
             family,
-            self.app_event_tx.clone(),
-            self.bottom_pane.list_keymap(),
-        ) {
-            Ok(view) => self.bottom_pane.show_view(Box::new(view)),
-            Err(error) => self.add_error_message(format!("Cannot open /access: {error}")),
+            pointer,
+            self.frame_requester.clone(),
+        )));
+    }
+
+    pub(crate) fn handle_file_mouse(&mut self, mouse: MouseEvent) -> bool {
+        let pane = &mut self.bottom_pane;
+        if pane.active_view_id() != Some(VIEW) || pane.centered_dialog().is_none() {
+            return false;
         }
+        if let Some(pointer) = pane.file_pointer.upgrade()
+            && matches!(
+                mouse.kind,
+                MouseEventKind::Down(MouseButton::Left)
+                    | MouseEventKind::ScrollUp
+                    | MouseEventKind::ScrollDown
+            )
+        {
+            pointer.set(Some(mouse));
+            pane.pre_draw_tick();
+        }
+        true
     }
 }
 
-#[derive(Clone)]
-struct Choice {
-    alias: String,
-    path: Option<PathBuf>,
-    write: bool,
-}
-
-#[derive(Clone)]
 enum Page {
-    Table,
-    Browse(Choice, PathBuf),
-    File(Choice),
-    Alias(Choice),
-    Review,
+    List,
+    Note,
+    Alias(TextArea),
+    Path(Location),
+    Browse(Location, Box<Picker>),
+    Details { lines: Vec<String>, offset: usize },
 }
 
-#[derive(Clone)]
-enum Select {
-    Show(Page),
-    Stage(Choice),
-    Alias(Choice),
-    Remove(String),
-    Apply,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Action {
+    Approve,
+    Deny,
+    Note,
+    Choose(usize),
+    Toggle(usize),
+    Remove(usize),
+    Undo,
+    Add,
+    Details,
     Stop,
-    Decline,
-    Close,
+    Back,
+    Accept,
+    Browse,
+    Pick(usize),
 }
 
-struct Rows {
-    params: SelectionViewParams,
-    actions: Vec<Select>,
+enum Update {
+    Open(Draft),
+    Selected(Draft, usize),
+    Browse(Box<Picker>),
+    Details(Vec<String>),
+    Committed,
 }
 
-impl Rows {
-    fn new(title: impl Into<String>) -> Self {
-        Self {
-            params: SelectionViewParams {
-                title: Some(title.into()),
-                ..SelectionViewParams::picker()
-            },
-            actions: Vec::new(),
-        }
-    }
-
-    fn add(&mut self, name: impl Into<String>, info: Option<String>, action: Select) {
-        self.params.items.push(SelectionItem {
-            name: name.into(),
-            description: info,
-            require_explicit_confirmation: matches!(action, Select::Apply | Select::Stage(_)),
-            ..Default::default()
-        });
-        self.actions.push(action);
-    }
-
-    fn back(&mut self) {
-        self.add("Back", None, Select::Show(Page::Table));
-    }
-
-    fn grant(&mut self, alias: &str, grant: &Grant, prefix: &str) {
-        let choice = Choice {
-            alias: alias.to_owned(),
-            path: Some(grant.path().to_path_buf()),
-            write: grant.writable(),
-        };
-        let kind = if grant.tree() { "tree" } else { "file" };
-        self.add(
-            format!("{prefix}/files/{alias} · {kind} · {}", mode(choice.write)),
-            Some(grant.path().display().to_string()),
-            Select::Show(Page::File(choice)),
-        );
-    }
+struct Work {
+    result: oneshot::Receiver<Result<Update>>,
+    kind: WorkKind,
 }
 
-fn mode(write: bool) -> &'static str {
-    if write { "read/write" } else { "read-only" }
-}
-
-fn home() -> PathBuf {
-    host_session::picker_root()
-        .unwrap_or(Path::new("/"))
-        .to_path_buf()
-}
-
-fn suggestion(path: &str) -> Option<PathBuf> {
-    let path = Path::new(path);
-    if path.is_absolute() {
-        Some(path.to_owned())
-    } else {
-        path.strip_prefix("~")
-            .ok()
-            .and_then(|suffix| std::env::home_dir().map(|p| p.join(suffix)))
-    }
-}
-
-fn table(draft: &Draft) -> Rows {
-    let mut rows = Rows::new(format!(
-        "Host files · family {:.8}",
-        draft.family().to_string()
-    ));
-    rows.params.subtitle =
-        Some("All forks, asides and workers · ChatGPT / OpenRouter · Esc defers a request".into());
-    let running = draft.running();
-    if running != 0 {
-        rows.add(
-            format!("Stop running actions ({running})"),
-            Some("All family commands in this window, including earlier grants".into()),
-            Select::Stop,
-        );
-    }
-    for row in draft.suggestions() {
-        let choice = Choice {
-            alias: row.alias.clone(),
-            path: row.path.as_deref().and_then(suggestion),
-            write: !row.read_only,
-        };
-        let staged = draft.grants().contains_key(&row.alias);
-        rows.add(
-            format!(
-                "{} /files/{} · {}",
-                if staged { "Review" } else { "Requested" },
-                row.alias,
-                mode(choice.write)
-            ),
-            Some(format!(
-                "Model: {:?} · {:?}",
-                row.reason,
-                row.path.as_deref().unwrap_or("choose a path")
-            )),
-            Select::Show(Page::File(choice)),
-        );
-    }
-    rows.add(
-        "Add a file or folder",
-        None,
-        Select::Show(Page::Browse(
-            Choice {
-                alias: String::new(),
-                path: None,
-                write: true,
-            },
-            home(),
-        )),
-    );
-    for (alias, grant) in draft.grants() {
-        let prefix = if draft.original().get(alias) == Some(grant) {
-            ""
-        } else {
-            "+ "
-        };
-        rows.grant(alias, grant, prefix);
-    }
-    for (alias, grant) in draft.original() {
-        if !draft.grants().contains_key(alias) {
-            rows.grant(alias, grant, "− ");
-        }
-    }
-    rows.add(
-        "Review changes",
-        Some("Private /work · Python 3, Bash and basic tools · no network".into()),
-        Select::Show(Page::Review),
-    );
-    if !draft.suggestions().is_empty() {
-        rows.add(
-            "Decline request",
-            Some("Discard all staged changes".into()),
-            Select::Decline,
-        );
-    }
-    rows
-}
-
-fn browse(choice: &Choice, dir: &Path) -> Result<Rows> {
-    let mut rows = Rows::new(dir.display().to_string());
-    rows.params.is_searchable = true;
-    rows.params.search_placeholder = Some("Filter".into());
-    let mut entries = Vec::new();
-    for entry in dir.read_dir()? {
-        let Ok(entry) = entry else { continue };
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let Ok(name) = entry.file_name().into_string() else {
-            continue;
-        };
-        if !(kind.is_dir() || kind.is_file()) || name.chars().any(char::is_control) {
-            continue;
-        }
-        entries.push((kind.is_file(), name));
-    }
-    entries.sort_unstable();
-    if let Some(parent) = dir.parent() {
-        rows.add(
-            "../",
-            None,
-            Select::Show(Page::Browse(choice.clone(), parent.to_owned())),
-        );
-    }
-    let selected = |path: PathBuf| {
-        let mut target = choice.clone();
-        target.path = Some(path);
-        if target.alias.is_empty() {
-            target
-                .path
-                .as_deref()
-                .and_then(Path::file_name)
-                .and_then(|s| s.to_str())
-                .unwrap_or("shared")
-                .chars()
-                .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
-                .take(48)
-                .collect::<String>()
-                .trim_start_matches('.')
-                .clone_into(&mut target.alias);
-            if target.alias.is_empty() {
-                "shared".clone_into(&mut target.alias);
-            }
-        }
-        Select::Show(Page::File(target))
-    };
-    rows.add(
-        "Select this folder",
-        Some("Includes future files, excludes nested mounts".into()),
-        selected(dir.to_owned()),
-    );
-    for (file, name) in entries {
-        let path = dir.join(&name);
-        if file {
-            rows.add(name, None, selected(path));
-        } else {
-            rows.add(
-                format!("{name}/"),
-                None,
-                Select::Show(Page::Browse(choice.clone(), path)),
-            );
-        }
-    }
-    Ok(rows)
-}
-
-fn file(draft: &Draft, choice: &Choice) -> Rows {
-    let mut rows = Rows::new(format!("/files/{}", choice.alias));
-    rows.params.subtitle = choice.path.as_ref().map(|p| p.display().to_string());
-    rows.back();
-    rows.add(
-        "Browse",
-        None,
-        Select::Show(Page::Browse(choice.clone(), home())),
-    );
-    rows.add(
-        "Change alias",
-        None,
-        Select::Show(Page::Alias(choice.clone())),
-    );
-    let mut other = choice.clone();
-    other.write = !choice.write;
-    rows.add(
-        format!("Access: {}", mode(choice.write)),
-        Some(format!("Switch to {}", mode(other.write))),
-        Select::Show(Page::File(other)),
-    );
-    if let Some(path) = &choice.path {
-        rows.add(
-            "Stage this path",
-            Some(path.display().to_string()),
-            Select::Stage(choice.clone()),
-        );
-    }
-    if let Some(grant) = draft.grants().get(&choice.alias) {
-        rows.add(
-            "Remove access",
-            Some(grant.path().display().to_string()),
-            Select::Remove(choice.alias.clone()),
-        );
-        match draft.exclusions(grant) {
-            Ok(cuts) => {
-                for cut in cuts {
-                    rows.add(
-                        format!("Excluded: {}", cut.display()),
-                        None,
-                        Select::Show(Page::File(choice.clone())),
-                    );
-                }
-            }
-            Err(error) => {
-                rows.params.subtitle = Some(format!("{} · {error}", grant.path().display()));
-            }
-        }
-    }
-    rows
-}
-
-fn review(draft: &Draft) -> Rows {
-    let mut rows = Rows::new("Review family access");
-    rows.params.subtitle = Some("Trees include future files, not nested mounts. Writes may affect programs you run. Revoking stops new actions only; interrupt running commands to stop them.".into());
-    rows.params.require_full_confirmation = true;
-    rows.back();
-    for (alias, old) in draft.original() {
-        if draft.grants().get(alias) != Some(old) {
-            rows.grant(alias, old, "− ");
-        }
-    }
-    for (alias, new) in draft.grants() {
-        if draft.original().get(alias) != Some(new) {
-            rows.grant(alias, new, "+ ");
-        }
-    }
-    let dirty = draft.original() != draft.grants();
-    if dirty || !draft.suggestions().is_empty() {
-        rows.add(
-            if dirty {
-                "Apply to family"
-            } else {
-                "Keep current grants and answer"
-            },
-            None,
-            Select::Apply,
-        );
-    } else {
-        rows.add("No changes", None, Select::Close);
-    }
-    rows
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorkKind {
+    Inspect,
+    Commit,
 }
 
 struct Editor {
-    tx: AppEventSender,
-    keys: ListKeymap,
     family: Family,
+    pointer: FilePointer,
+    frame: FrameRequester,
     draft: Option<Draft>,
-    table_page: bool,
-    picker: ListSelectionView,
-    actions: Vec<Select>,
+    pending: Option<Work>,
+    page: Page,
+    selected: usize,
+    note: TextArea,
+    error: Option<String>,
+    done: bool,
+    painted: RefCell<Painted>,
 }
 
 impl Editor {
-    fn new(family: Family, tx: AppEventSender, keys: ListKeymap) -> Result<Self> {
-        let draft = family.review()?;
-        let mut rows = table(&draft);
-        rows.params.footer_hint = Some(picker_hint_line_for_keymap(&keys));
-        Ok(Self {
-            picker: ListSelectionView::new(rows.params, tx.clone(), keys.clone()),
-            actions: rows.actions,
-            tx,
-            keys,
+    fn new(family: Family, pointer: FilePointer, frame: FrameRequester) -> Self {
+        let mut view = Self {
             family,
-            draft: Some(draft),
-            table_page: true,
-        })
+            pointer,
+            frame,
+            draft: None,
+            pending: None,
+            page: Page::List,
+            selected: 0,
+            note: TextArea::new_single_line(),
+            error: None,
+            done: false,
+            painted: RefCell::default(),
+        };
+        view.run(WorkKind::Inspect, move || {
+            Ok(Update::Open(family.review()?))
+        });
+        view
     }
 
-    fn show(&mut self, page: &Page, notice: Option<String>) -> Result<()> {
-        let Some(draft) = &self.draft else {
-            return Ok(());
-        };
-        let mut rows = match page {
-            Page::Table => table(draft),
-            Page::File(choice) => file(draft, choice),
-            Page::Browse(choice, dir) => browse(choice, dir)?,
-            Page::Review => review(draft),
-            Page::Alias(choice) => {
-                let mut rows = Rows::new("Alias under /files");
-                rows.params.is_searchable = true;
-                rows.params.search_editor = Some(Box::new(TextArea::new()));
-                rows.params.initial_search_query = Some(choice.alias.clone());
-                rows.params.query_items = Some(Box::new(|_| {
-                    vec![SelectionItem {
-                        name: "Use this alias".into(),
-                        ..Default::default()
-                    }]
-                }));
-                rows.actions.push(Select::Alias(choice.clone()));
-                rows
+    fn run(&mut self, kind: WorkKind, task: impl FnOnce() -> Result<Update> + Send + 'static) {
+        let (tx, rx) = oneshot::channel();
+        self.pending = Some(Work { result: rx, kind });
+        let frame = self.frame.clone();
+        tokio::task::spawn_blocking(move || {
+            let _ = tx.send(task());
+            frame.schedule_frame();
+        });
+    }
+
+    fn finish(&mut self, result: Result<Update>) {
+        self.pending = None;
+        self.painted.take();
+        match result {
+            Ok(Update::Open(draft)) => self.draft = Some(draft),
+            Ok(Update::Selected(draft, index)) => {
+                self.selected = index;
+                self.draft = Some(draft);
+                self.page = Page::List;
             }
-        };
-        self.table_page = matches!(page, Page::Table);
-        if let Some(text) = notice {
-            rows.params.subtitle = Some(text);
+            Ok(Update::Browse(picker)) => match std::mem::replace(&mut self.page, Page::List) {
+                Page::Path(entry) | Page::Browse(entry, _) => {
+                    self.page = Page::Browse(entry, picker);
+                }
+                other => self.page = other,
+            },
+            Ok(Update::Details(lines)) => self.page = Page::Details { lines, offset: 0 },
+            Ok(Update::Committed) => self.done = true,
+            Err(error) => self.error = Some(error.to_string()),
         }
-        rows.params.footer_hint = Some(picker_hint_line_for_keymap(&self.keys));
-        self.picker = ListSelectionView::new(rows.params, self.tx.clone(), self.keys.clone());
-        self.actions = rows.actions;
-        Ok(())
     }
 
-    fn choose(&mut self, index: usize) -> Result<()> {
-        let Some(action) = self.actions.get(index).cloned() else {
-            return Ok(());
+    fn move_by(&mut self, delta: isize) {
+        let Some(draft) = &self.draft else { return };
+        let (index, last) = match &mut self.page {
+            Page::List => (&mut self.selected, draft.rows().len().saturating_sub(1)),
+            Page::Browse(_, picker) => (&mut picker.index, picker.visible.len().saturating_sub(1)),
+            Page::Details { offset, .. } => (offset, self.painted.borrow().max_scroll),
+            _ => return,
         };
-        let Some(draft) = self.draft.as_mut() else {
-            return Ok(());
+        *index = index.saturating_add_signed(delta).min(last);
+        self.painted.borrow_mut().targets.clear();
+        self.error = None;
+    }
+
+    fn back(&mut self) {
+        self.page = match std::mem::replace(&mut self.page, Page::List) {
+            Page::List => {
+                self.done = true;
+                Page::List
+            }
+            Page::Browse(location, _) => Page::Path(location),
+            _ => Page::List,
+        };
+    }
+
+    fn act(&mut self, action: Action) {
+        if self.pending.is_some() || self.done {
+            return;
+        }
+        self.error = None;
+        let painted = self.painted.take();
+        let Some(draft) = &mut self.draft else {
+            self.done = true;
+            return;
         };
         match action {
-            Select::Show(page) => self.show(&page, None),
-            Select::Alias(mut choice) => {
-                self.picker
-                    .search_query()
-                    .unwrap_or_default()
-                    .clone_into(&mut choice.alias);
-                self.show(&Page::File(choice), None)
+            Action::Back => self.back(),
+            Action::Approve if painted.offers(action) => {
+                if let Some(index) = draft.rows().iter().position(|r| draft.issue(r).is_some()) {
+                    self.selected = index;
+                    self.error = draft.issue(&draft.rows()[index]);
+                    return;
+                }
+                let draft = draft.clone();
+                let note = self.note.text().to_owned();
+                self.run(WorkKind::Commit, move || {
+                    draft.apply(&note)?;
+                    Ok(Update::Committed)
+                });
             }
-            Select::Stage(choice) => {
-                draft.select(
-                    &choice.alias,
-                    choice.path.as_deref().context("Choose a path first.")?,
-                    choice.write,
-                )?;
-                self.show(
-                    &Page::Table,
-                    Some("Staged · choose Review changes to apply.".into()),
-                )
+            Action::Deny if painted.offers(action) => match draft.decline(self.note.text()) {
+                Ok(()) => self.done = true,
+                Err(e) => self.error = Some(e.to_string()),
+            },
+            Action::Note if draft.requesting() => self.page = Page::Note,
+            Action::Choose(i) => {
+                if let Some(row) = draft.rows().get(i) {
+                    self.selected = i;
+                    self.page = Page::Path(Location::edit(row));
+                }
             }
-            Select::Remove(alias) => {
-                draft.remove(&alias);
-                self.show(
-                    &Page::Table,
-                    Some("Removal staged · choose Review changes to apply.".into()),
-                )
+            Action::Toggle(i) => {
+                self.selected = i;
+                draft.toggle(i);
             }
-            Select::Stop => {
-                self.family.stop();
-                self.show(&Page::Table, Some("Stop requested.".into()))
+            Action::Remove(i) => {
+                draft.remove(i);
+                self.selected = i.min(draft.rows().len().saturating_sub(1));
             }
-            Select::Apply => self.draft.take().context("No decision.")?.apply(),
-            Select::Decline => self.draft.take().context("No request.")?.decline(),
-            Select::Close => {
-                self.draft = None;
-                Ok(())
+            Action::Undo => {
+                if let Some(i) = draft.undo() {
+                    self.selected = i;
+                }
             }
+            Action::Add if !draft.requesting() => {
+                self.page = Page::Alias(TextArea::new_single_line());
+            }
+            Action::Accept => match &self.page {
+                Page::Alias(input) => {
+                    let alias = input.text().trim();
+                    if let Err(e) = draft.check_new_alias(alias) {
+                        self.error = Some(e.to_string());
+                    } else {
+                        self.page = Page::Path(Location::new(alias));
+                    }
+                }
+                Page::Path(location) => self.select_path(location.path()),
+                Page::Note => self.page = Page::List,
+                _ => {}
+            },
+            Action::Browse => {
+                if let Page::Path(location) = &self.page {
+                    let hint = location.path();
+                    let root = host_session::picker_root()
+                        .unwrap_or(Path::new("/"))
+                        .to_owned();
+                    self.run(WorkKind::Inspect, move || {
+                        Ok(Update::Browse(Box::new(Picker::start(&hint, root)?)))
+                    });
+                }
+            }
+            Action::Pick(index) => {
+                if let Page::Browse(_, picker) = &self.page
+                    && let Some(item) = picker.item(index)
+                {
+                    let path = item.path.clone();
+                    if item.enter {
+                        self.browse(path);
+                    } else {
+                        self.select_path(path);
+                    }
+                }
+            }
+            Action::Details => {
+                let draft = draft.clone();
+                let index = self.selected;
+                let note = self.note.text().to_owned();
+                self.run(WorkKind::Inspect, move || {
+                    Ok(Update::Details(picker::details(&draft, index, &note)))
+                });
+            }
+            Action::Stop => self.family.stop(),
+            _ => {}
+        }
+    }
+
+    fn browse(&mut self, dir: PathBuf) {
+        self.run(WorkKind::Inspect, move || {
+            Ok(Update::Browse(Box::new(Picker::read(dir)?)))
+        });
+    }
+
+    fn select_path(&mut self, path: PathBuf) {
+        let (Some(draft), Page::Path(location) | Page::Browse(location, _)) =
+            (&self.draft, &self.page)
+        else {
+            return;
+        };
+        let alias = location.alias.clone();
+        let mut draft = draft.clone();
+        self.run(WorkKind::Inspect, move || {
+            let index = draft
+                .rows()
+                .iter()
+                .position(|row| row.alias() == alias)
+                .unwrap_or(draft.rows().len());
+            let write = draft
+                .rows()
+                .get(index)
+                .is_none_or(codex_host_access::Row::writable);
+            draft.select(&alias, &path, write)?;
+            Ok(Update::Selected(draft, index))
+        });
+    }
+
+    fn mouse(&mut self, event: MouseEvent) {
+        if self.pending.is_some() || !event.modifiers.is_empty() {
+            return;
+        }
+        match event.kind {
+            MouseEventKind::ScrollDown => self.move_by(1),
+            MouseEventKind::ScrollUp => self.move_by(-1),
+            MouseEventKind::Down(MouseButton::Left) => {
+                let target = self
+                    .painted
+                    .borrow()
+                    .targets
+                    .iter()
+                    .find_map(|(rect, action)| {
+                        rect.contains((event.column, event.row).into())
+                            .then_some(*action)
+                    });
+                if let Some(action) = target {
+                    self.act(action);
+                }
+            }
+            _ => return,
+        }
+        self.frame.schedule_interactive_frame();
+    }
+
+    fn input(&mut self) -> Option<&mut TextArea> {
+        match &mut self.page {
+            Page::Note => Some(&mut self.note),
+            Page::Alias(text) => Some(text),
+            Page::Path(location) => Some(&mut location.input),
+            _ => None,
         }
     }
 }
 
 impl BottomPaneView for Editor {
+    fn view_id(&self) -> Option<&'static str> {
+        Some(VIEW)
+    }
+
+    fn presentation(&self) -> ViewPresentation {
+        ViewPresentation::Centered
+    }
+
+    fn terminal_title_requires_action(&self) -> bool {
+        // Open the input gate only after painting the actual choices,
+        // not the placeholder while source inspection is in flight.
+        self.draft.is_some()
+    }
+
+    fn program_status_blocked_kind(&self) -> Option<ProgramStatusKind> {
+        self.draft
+            .as_ref()
+            .is_some_and(Draft::requesting)
+            .then_some(ProgramStatusKind::Permission)
+    }
+
     fn keymap_contexts(&self) -> KeymapContextSet {
-        self.picker.keymap_contexts()
+        KeymapContextSet::raw_key_capture()
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
-        if key.kind != KeyEventKind::Press {
+        use KeyCode::Backspace;
+        use KeyCode::Char;
+        use KeyCode::Delete;
+        use KeyCode::Down;
+        use KeyCode::End;
+        use KeyCode::Enter;
+        use KeyCode::Esc;
+        use KeyCode::Home;
+        use KeyCode::Left;
+        use KeyCode::PageDown;
+        use KeyCode::PageUp;
+        use KeyCode::Tab;
+        use KeyCode::Up;
+        if self.done || key.kind == KeyEventKind::Release {
             return;
         }
-        self.picker.handle_key_event(key);
-        let result = if self.picker.is_complete() && !self.table_page {
-            self.show(&Page::Table, None)
-        } else if let Some(index) = self.picker.take_last_selected_index() {
-            self.choose(index)
-        } else {
+        if self.pending.is_some() {
+            if key.code == Esc && key.kind == KeyEventKind::Press {
+                self.on_ctrl_c();
+            }
             return;
+        }
+        if key.code == Esc && key.kind == KeyEventKind::Press {
+            self.act(Action::Back);
+            return;
+        }
+        if self.draft.is_none() {
+            return;
+        }
+        if key.kind == KeyEventKind::Press && key.modifiers.is_empty() {
+            match (&self.page, key.code) {
+                (Page::Path(_), Tab) => return self.act(Action::Browse),
+                (Page::Alias(_) | Page::Note | Page::Path(_), Enter) | (Page::Note, Tab) => {
+                    return self.act(Action::Accept);
+                }
+                _ => {}
+            }
+        }
+        if let Some(input) = self.input() {
+            input.input(key);
+            self.error = None;
+            return;
+        }
+        if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
+            return;
+        }
+        if let Page::Browse(_, picker) = &mut self.page
+            && (matches!(key.code, Char(_))
+                || key.code == Backspace && !picker.filter.text().is_empty())
+        {
+            picker.filter.input(key);
+            picker.filter_changed();
+            self.painted.borrow_mut().targets.clear();
+            self.error = None;
+            return;
+        }
+        let page = isize::from(self.painted.borrow().page.max(1));
+        match key.code {
+            Up => return self.move_by(-1),
+            Down => return self.move_by(1),
+            PageDown => return self.move_by(page),
+            PageUp => return self.move_by(-page),
+            Home => return self.move_by(isize::MIN),
+            End => return self.move_by(isize::MAX),
+            _ if key.kind != KeyEventKind::Press => return,
+            _ => {}
+        }
+        let code = match key.code {
+            Char(c) => Char(c.to_ascii_lowercase()),
+            other => other,
         };
-        if let Err(error) = result {
-            if self.draft.is_none() {
-                self.draft = self.family.review().ok();
+        let i = self.selected;
+        let action = match (&self.page, code) {
+            (Page::List, Char('a')) => Action::Approve,
+            (Page::List, Char('d')) => Action::Deny,
+            (Page::List, Char('f')) => Action::Note,
+            (Page::List, Enter) => Action::Choose(i),
+            (Page::List, Char(' ')) => Action::Toggle(i),
+            (Page::List, Delete) => Action::Remove(i),
+            (Page::List, Char('u')) => Action::Undo,
+            (Page::List, Char('+')) => Action::Add,
+            (Page::List, Char('?')) => Action::Details,
+            (Page::Details { .. }, Char('s')) => Action::Stop,
+            (Page::Details { .. }, Char('?') | Enter) | (Page::Browse(_, _), Tab) => Action::Back,
+            (Page::Browse(_, picker), Enter) => Action::Pick(picker.index),
+            (Page::Browse(_, picker), Backspace | Left) => {
+                if let Some(dir) = picker.dir.parent() {
+                    self.browse(dir.to_owned());
+                }
+                return;
             }
-            if self.draft.is_some() {
-                let _ = self.show(&Page::Table, Some(error.to_string()));
-            }
-        }
+            _ => return,
+        };
+        self.act(action);
     }
 
     fn handle_paste(&mut self, pasted: String) -> bool {
-        self.picker.handle_paste(pasted)
+        if self.pending.is_some() {
+            return false;
+        }
+        match &mut self.page {
+            Page::Path(location) => {
+                let path = pasted.trim_end_matches(['\r', '\n']);
+                if path.contains(char::is_control) {
+                    self.error = Some("Paste one path at a time.".into());
+                    return true;
+                }
+                location.replace(path);
+            }
+            Page::List
+                if self
+                    .draft
+                    .as_ref()
+                    .and_then(|d| d.rows().get(self.selected))
+                    .is_some() =>
+            {
+                self.act(Action::Choose(self.selected));
+                return self.handle_paste(pasted);
+            }
+            _ => {
+                let Some(input) = self.input() else {
+                    return false;
+                };
+                input.insert_str_at(input.cursor(), &pasted);
+            }
+        }
+        self.error = None;
+        true
     }
+
+    fn pre_draw_tick(&mut self, _now: Instant) -> bool {
+        if let Some(event) = self.pointer.take() {
+            self.mouse(event);
+        }
+        if let Some(job) = &mut self.pending {
+            match job.result.try_recv() {
+                Ok(result) => self.finish(result),
+                Err(oneshot::error::TryRecvError::Closed) => {
+                    self.finish(Err(anyhow::anyhow!("File inspection stopped.")));
+                }
+                Err(oneshot::error::TryRecvError::Empty) => return false,
+            }
+            return true;
+        }
+        if self
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.requesting() && !d.current())
+        {
+            self.done = true;
+        }
+        false
+    }
+
     fn prefer_esc_to_handle_key_event(&self) -> bool {
         true
     }
-    fn on_ctrl_c(&mut self) -> CancellationEvent {
-        self.picker.on_ctrl_c()
-    }
-    fn is_complete(&self) -> bool {
-        self.draft.is_none() || self.picker.is_complete()
-    }
-}
 
-impl Renderable for Editor {
-    fn desired_height(&self, width: u16) -> u16 {
-        self.picker.desired_height(width)
+    fn on_ctrl_c(&mut self) -> CancellationEvent {
+        if self
+            .pending
+            .as_ref()
+            .is_none_or(|work| work.kind == WorkKind::Inspect)
+        {
+            self.done = true;
+        }
+        CancellationEvent::Handled
     }
-    fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.picker.render(area, buf);
-    }
-    fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
-        self.picker.cursor_pos(area)
+
+    fn is_complete(&self) -> bool {
+        self.done
     }
 }

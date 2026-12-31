@@ -958,6 +958,13 @@ impl App {
             tui.frame_requester().schedule_frame();
             return Ok(AppRunControl::Continue);
         }
+        if self.overlay.is_none()
+            && !self.startup_pending_protected_request
+            && let TuiEvent::Mouse(mouse) = &event
+            && self.chat_widget.handle_file_mouse(*mouse)
+        {
+            return Ok(AppRunControl::Continue);
+        }
         self.observe_pointer(tui, &event);
         if Box::pin(sidebar_close::handle(self, tui, app_server, &event)).await {
             return Ok(AppRunControl::Continue);

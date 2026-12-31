@@ -107,7 +107,14 @@ fn startup_paths() -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn snapshot(paths: &[&Path], sealed: &[PathBuf]) -> Result<Vec<Binding>> {
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Inspection {
+    Found(Binding),
+    Unavailable(String),
+}
+
+fn probe(paths: &[&Path], sealed: &[PathBuf]) -> Result<Vec<Result<Binding, String>>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -120,30 +127,64 @@ fn snapshot(paths: &[&Path], sealed: &[PathBuf]) -> Result<Vec<Binding>> {
         .write_all(&bytes);
     let captured = proc.wait_with_output()?;
     written?;
-    ensure!(
-        captured.status.success(),
-        "Unavailable or protected path. Select an ordinary file or directory without symlinks."
-    );
-    let bindings: Vec<Binding> = serde_json::from_slice(&captured.stdout)?;
-    ensure!(
-        bindings.len() == paths.len() && bindings.iter().zip(paths).all(|(b, p)| b.path == *p),
-        "Unexpected file binding"
-    );
-    Ok(bindings)
+    ensure!(captured.status.success(), "Cannot inspect these paths.");
+    let bindings: Vec<Inspection> = serde_json::from_slice(&captured.stdout)?;
+    ensure!(bindings.len() == paths.len(), "Incomplete file inspection");
+    bindings
+        .into_iter()
+        .zip(paths)
+        .map(|(item, path)| match item {
+            Inspection::Found(binding) => {
+                ensure!(binding.path == *path, "Unexpected file binding");
+                Ok(Ok(binding))
+            }
+            Inspection::Unavailable(error) => Ok(Err(error)),
+        })
+        .collect()
 }
 
-pub(super) fn validate_batch(root: &Path, selected: &[&crate::Grant]) -> Result<()> {
-    let targets = selected
-        .iter()
-        .map(|grant| grant.path())
-        .collect::<Vec<_>>();
-    let observed = snapshot(&targets, &protected(root)?)?;
+pub(super) fn lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, String>>> {
+    probe(paths, &protected(root)?)
+}
+
+fn snapshot(paths: &[&Path], sealed: &[PathBuf]) -> Result<Vec<Binding>> {
+    probe(paths, sealed)?
+        .into_iter()
+        .map(|b| b.map_err(anyhow::Error::msg))
+        .collect()
+}
+
+/// Validate the actual candidate view before publishing. EOF after the
+/// builder's ready signal tears it down without sending any user payload.
+pub(super) fn validate_batch(
+    family: Family,
+    table: &Table,
+    selected: impl Fn(&str) -> bool,
+) -> Result<()> {
+    let stage = TempDir::new_in(&family.desk.root)?;
+    let plan = prepare(family, table, &stage, true)?;
+    for entry in &plan.entries {
+        ensure!(
+            !selected(entry.alias) || entry.binding == table.grants[entry.alias].binding,
+            "Selection changed. Choose {} again.",
+            entry.alias
+        );
+    }
+    let mut proc = builder("prepare").spawn()?;
+    let mut input = proc.stdin.take().context("Missing builder input")?;
+    serde_json::to_writer(&mut input, &plan)?;
+    input.write_all(b"\n")?;
+    drop(input);
+    let check = proc.wait_with_output()?;
     ensure!(
-        observed
+        check.status.success() && check.stdout == b"ready\n",
+        "Cannot mount this selection. Check /access for missing files or changed mounts."
+    );
+    ensure!(
+        capture(table, &plan.protected)?
             .iter()
-            .zip(selected)
-            .all(|(now, grant)| now == &grant.binding),
-        "The selection changed. Review the path again."
+            .eq(plan.entries.iter().map(|entry| &entry.binding)),
+        "Files changed during approval. Choose the affected path again."
     );
     Ok(())
 }
@@ -198,15 +239,13 @@ fn exclusions(saved: &Binding, live: &Binding) -> Vec<PathBuf> {
     cuts
 }
 
-impl crate::Grant {
-    pub(super) fn exclusions(&self, family: Family) -> Result<Vec<PathBuf>> {
-        let live = inspect(&family.desk.root, self.path())?;
-        ensure!(
-            live.identity == self.binding.identity,
-            "Object changed; select it again."
-        );
-        Ok(exclusions(&self.binding, &live))
-    }
+pub(super) fn current_cuts(family: Family, binding: &Binding) -> Result<Vec<PathBuf>> {
+    let live = inspect(&family.desk.root, &binding.path)?;
+    ensure!(
+        live.identity == binding.identity,
+        "Object changed; select it again."
+    );
+    Ok(exclusions(binding, &live))
 }
 
 fn prepare<'a>(

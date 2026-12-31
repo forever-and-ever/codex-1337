@@ -45,6 +45,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             sse(vec![ev_response_created("b"), ev_assistant_message("reply", "ready"), ev_completed("b")]),
             sse(vec![ev_response_created("files"), ev_function_call("ask", "request_file_access", &json!({"paths":[{"alias":"unit","read_only":true,"reason":"Diagnose service"}]}).to_string()), ev_completed("files")]),
             sse(vec![ev_response_created("c"), ev_function_call("read", "read_file", &json!({"path":"/files/unit"}).to_string()), ev_completed("c")]),
+            sse(vec![ev_response_created("extra"), ev_function_call("extra", "request_file_access", &json!({"paths":[{"alias":"logs","reason":"Read service logs"}]}).to_string()), ev_completed("extra")]),
             sse(vec![ev_response_created("d"), ev_assistant_message("summary", "The service exits unsuccessfully."), ev_completed("d")]),
             sse(vec![ev_response_created("e"), ev_completed("e")]),
             sse(vec![ev_response_created("refresh"), ev_assistant_message("digest","Summary of approved service."), ev_completed("refresh")]),
@@ -58,9 +59,11 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         let approve = async {
             tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
             let mut grants = family.review()?;
-            assert_eq!(grants.suggestions().len(), 1);
+            assert_eq!(grants.rows().len(), 1);
             grants.select("unit", &unit, false)?;
-            grants.apply()
+            grants.apply("Read first.")?;
+            tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
+            family.review()?.decline("Only the unit.")
         };
         tokio::try_join!(approve, first.submit_text_turn("Diagnose the service."))?;
         first.codex.ensure_rollout_materialized().await;
@@ -87,7 +90,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         wait_for_event(&resumed.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
         resumed.codex.shutdown_and_wait().await?;
         let requests = batch.requests();
-        assert_eq!(requests.len(), 7);
+        assert_eq!(requests.len(), 8);
         for (i, request) in requests.iter().enumerate() {
             let body = request.body_json();
             let encoded = body.to_string();
@@ -100,7 +103,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             ] {
                 assert!(!encoded.contains(secret), "unexpected input {secret}");
             }
-            if i == 6 {
+            if i == 7 {
                 continue;
             }
             let tools = body["tools"].as_array().context("no tools")?;
@@ -121,11 +124,24 @@ async fn governed_host_wire_and_replay() -> Result<()> {
                 .context("list response")?
                 .contains("[]")
         );
-        assert!(
-            requests[3]
-                .function_call_output_text("ask")
-                .context("no reply")?
-                .contains("/files/unit")
+        let reply = requests[3]
+            .function_call_output_text("ask")
+            .context("no reply")?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&reply)?,
+            json!({
+                "decision":"approved", "note":"Read first.",
+                "granted":[{"path":"/files/unit","tree":false,"write":false}]
+            })
+        );
+        let denied = requests[5]
+            .function_call_output_text("extra")
+            .context("no denial")?;
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&denied)?,
+            json!({
+                "decision":"denied", "note":"Only the unit.", "granted":[]
+            })
         );
         let diagnosis = requests[4]
             .function_call_output_text("read")

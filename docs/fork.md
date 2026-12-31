@@ -691,11 +691,22 @@ Approve the graphical password prompt. Over SSH, enable X11 forwarding.
 the controller, not your home. The start directory is a picker hint.
 Even Full Access stays inside the file view.
 
-After the first message, open `/access` or answer a file request. Choose
-a file or folder, check its alias and rights, then **Review changes →
-Apply to family**. Requests start read/write unless the model asks for
-less. Esc defers a request. Decline discards the batch. The model sees
-handles such as `/files/config`, not your browsing or the source path.
+In **New Files Request**, press **A** to approve the listed paths or
+**D** to deny. **F** adds a note to either answer. **Esc** leaves the
+request pending; reopen it with `/access`.
+
+- **Enter** chooses or replaces a path. Type or paste it, or press **Tab**
+  to browse. Choose the real location, not a symlink.
+- **Space** switches between read-only `[r]` and read/write `[rw]`.
+  Requests start read/write unless the agent asks for less. **Del** drops
+  a request row; **U** undoes it. Dropping a row never revokes access.
+- The agent receives your decision, note and only the approved handles
+  (such as `/files/config`). A substituted handle is marked as such.
+  Browsing and source paths stay private unless you put them in the note.
+
+After the first message, use `/access` without a pending request to
+manage the shared table. **+** adds a handle, **Del** revokes it and
+**A** applies the edits. **?** shows scope and exclusions.
 
 - Forks, asides and workers share the live table. Resume and rewind keep
   it. Unrelated Host chats start empty. Older Host transcripts without

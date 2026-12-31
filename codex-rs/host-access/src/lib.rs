@@ -24,9 +24,12 @@ pub use launch::Outcome;
 pub use launch::Read;
 pub use launch::Save;
 pub use launch::Shell;
+pub use operator::Decision;
 pub use operator::Draft;
 pub use operator::Request;
+pub use operator::Row;
 pub use operator::Suggestion;
+pub use operator::desktop_path;
 pub use operator::subscribe;
 use serde::Deserialize;
 use serde::Serialize;
@@ -80,16 +83,19 @@ impl Table {
     fn handles(&self) -> Vec<Handle> {
         self.grants
             .iter()
-            .map(|(alias, grant)| Handle {
-                path: format!("/files/{alias}"),
-                tree: grant.binding.tree,
-                write: grant.write,
-            })
+            .map(|(alias, grant)| grant.handle(alias))
             .collect()
     }
 }
 
 impl Grant {
+    fn handle(&self, alias: &str) -> Handle {
+        Handle {
+            path: format!("/files/{alias}"),
+            tree: self.tree(),
+            write: self.write,
+        }
+    }
     pub fn path(&self) -> &Path {
         &self.binding.path
     }

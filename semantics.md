@@ -34,7 +34,17 @@ Only the operator may commit a batch against the displayed family and
 revision. Apply all changes durably or none. A canceled request, stale
 answer, lost controller or missing grant cannot authorize work. A request
 is a suggestion, not an existence oracle. The operator sees the selected
-desktop objects, rights, audience and scope. The model gets handles only.
+desktop objects, rights, audience and scope. Sources stay private.
+
+For a request, let T be the displayed table and E the retained rows of
+the request, resolved to inspected objects and edited rights. Approval
+requires nonempty E. Commit T overridden by E, then report exactly E as
+handles, including repeated grants. An existing alias cannot silently
+change objects. Omitting a row never revokes access, including access
+through an existing tree. Denial changes nothing and reports no grants.
+Both decisions carry the operator's note, if any. Deferral, cancellation
+and failed validation are not decisions. Only explicit management edits
+replace the table. Listing access always projects the whole current table.
 
 A grant identifies one file or tree on one mount. Include future ordinary
 children of a tree. Exclude first mount boundaries **both** at selection
@@ -52,7 +62,7 @@ explicit exceptions. No cwd, home, project instructions, hooks, plugin,
 user environment, session storage or implicit file tool comes with the
 password, a broader sandbox preset or a model request. Only explicit user
 input, reviewed assets, permitted history and scoped outputs may enter
-the model context. Private operator decisions and paths stay outside it.
+the model context. Other operator edits and source paths stay outside it.
 An attachment provides its bytes, not a path grant. Unsupported adapters
 stay off. No retry with desktop authority.
 

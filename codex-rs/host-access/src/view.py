@@ -119,6 +119,10 @@ def boundaries(root: Path) -> list[str]:
     return sorted(str(name) for name in names if names.isdisjoint(name.parents))
 
 
+class IndirectPath(ValueError):
+    pass
+
+
 def open_path(path: Path) -> int:
     """No symlinks, including intermediate components and proc magic links."""
     require(path.is_absolute() and path.anchor == "/" and ".." not in path.parts)
@@ -128,7 +132,8 @@ def open_path(path: Path) -> int:
             previous = fd
             fd = os.open(name, NOFOLLOW, dir_fd=previous)
             os.close(previous)
-            require(not stat.S_ISLNK(os.fstat(fd).st_mode))
+            if stat.S_ISLNK(os.fstat(fd).st_mode):
+                raise IndirectPath
         return fd
     except BaseException:
         os.close(fd)
@@ -184,6 +189,21 @@ def inspect(path: Path, protected: list[Path], startup: list[Path]) -> dict:
         }
     finally:
         os.close(fd)
+
+
+def preview(path: str, protected: list[Path], startup: list[Path]) -> dict | str:
+    """A missing or indirect hint must not discard its valid neighbours."""
+    if not path.startswith("/") or path.startswith("//") or ".." in Path(path).parts:
+        return "Enter an absolute path without '..'."
+    try:
+        return inspect(Path(path), protected, startup)
+    except FileNotFoundError:
+        return "Not found. Choose another location."
+    except IndirectPath:
+        return "Symlink in path. Choose the real location."
+    except (ValueError, OSError):
+        pass
+    return "Unavailable or protected. Choose another file or folder."
 
 
 def seal(plan: dict) -> NoReturn:
@@ -517,6 +537,8 @@ def launch(plan: dict) -> int:
                 verify(pid, expected, counts)
                 print("ready", flush=True)
                 packet = sys.stdin.buffer.readline(1024 * 1024)
+                if not packet:
+                    return 0  # An operator preflight never supplies an action.
                 require(packet.endswith(b"\n"))
                 proc.stdin.write(packet)
                 proc.stdin.close()
@@ -532,16 +554,9 @@ def main() -> int:
     mode = sys.argv[1]
     if mode == "inspect":
         paths, protected, startup = json.load(sys.stdin)
-        print(
-            json.dumps(
-                [
-                    inspect(
-                        Path(path), list(map(Path, protected)), list(map(Path, startup))
-                    )
-                    for path in paths
-                ]
-            )
-        )
+        protected = list(map(Path, protected))
+        startup = list(map(Path, startup))
+        print(json.dumps([preview(path, protected, startup) for path in paths]))
         return 0
     if mode == "prepare":
         seal(json.loads(sys.stdin.buffer.readline()))

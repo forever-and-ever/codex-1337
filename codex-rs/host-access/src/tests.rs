@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::Path;
 
 use anyhow::Result;
@@ -44,27 +45,61 @@ async fn only_a_live_family_decision_releases_a_command() -> Result<()> {
             read_only: false,
         }])
     };
+    let indirect = home.join("indirect");
+    symlink(&tree, &indirect)?;
+    symlink("read", tree.join("inside"))?;
+    symlink(&private, tree.join("outside"))?;
+    let mut setup = parent.review()?;
+    assert!(setup.select("secrets", &profile, true).is_err());
+    assert!(setup.select("link", &indirect, true).is_err());
+    assert!(setup.select("link", &indirect.join("read"), true).is_err());
+    setup.select("file", &private, false)?;
+    setup.apply("")?;
     let stale = parent.review()?;
     let pending = ask()?;
     let mut review = parent.review()?;
-    assert!(review.select("secrets", &profile, true).is_err());
+    assert!(review.apply("").is_err());
     review.select("project", &tree, true)?;
-    review.select("file", &private, false)?;
-    review.apply()?;
-    assert_eq!(pending.answer().await?, branch.handles()?);
-    assert!(stale.apply().is_err());
+    review.apply("Only the project.")?;
+    assert_eq!(
+        serde_json::to_value(pending.answer().await?)?,
+        serde_json::json!({
+            "decision":"approved", "note":"Only the project.",
+            "granted":[{"path":"/files/project", "tree":true, "write":true}]
+        })
+    );
+    assert_eq!(branch.handles()?.len(), 2);
+    assert!(stale.apply("").is_err());
     assert_eq!(sibling.handles()?, [] as [super::Handle; 0]);
     let canceled = ask()?;
-    let old = parent.review()?;
+    let mut old = parent.review()?;
+    old.select("project", &tree, false)?;
     drop(canceled);
-    assert!(old.apply().is_err());
+    assert!(old.apply("").is_err());
 
+    let covered = branch.request(vec![Suggestion {
+        alias: "part".into(),
+        reason: "Review just this file".into(),
+        path: Some(tree.join("read").display().to_string()),
+        read_only: true,
+    }])?;
+    let mut draft = parent.review()?;
+    assert!(draft.apply("").is_err());
+    draft.remove(0);
+    assert_eq!(draft.retained(), Some("project"));
+    assert!(draft.apply("").is_err());
+    draft.decline("")?;
+    assert_eq!(
+        serde_json::to_value(covered.answer().await?)?,
+        serde_json::json!({"decision":"denied","granted":[]})
+    );
     let check = r"set -e
 test ! -d /proc
 test ! -d /home
 test ! -e /files/sibling
 test ! -w /files/file
-cat /files/project/read
+test ! -e /files/project/outside
+cat /files/project/inside
 echo ok >/files/project/answer
 python3 -c 'import pathlib; print(pathlib.Path.cwd())'";
     let outcome = branch.execute(check.into(), true).await?;
@@ -102,7 +137,7 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'";
     assert_eq!(fs::read_to_string(&private)?, "private");
     let mut change = branch.review()?;
     change.select("file", &private, true)?;
-    change.apply()?;
+    change.apply("")?;
     let saved = parent
         .run(
             super::Action::Save(super::Save {
@@ -121,9 +156,9 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'";
     fs::create_dir(&tree)?;
     assert!(branch.execute("true".into(), true).await.is_err());
     let mut revoke = parent.review()?;
-    revoke.remove("project");
-    revoke.remove("file");
-    revoke.apply()?;
+    revoke.remove(1);
+    revoke.remove(0);
+    revoke.apply("")?;
     assert_eq!(branch.handles()?, [] as [super::Handle; 0]);
     assert_eq!(
         branch

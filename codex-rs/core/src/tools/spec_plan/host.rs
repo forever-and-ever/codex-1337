@@ -131,8 +131,8 @@ impl FileTool {
                 return reply
                     .answer()
                     .await
-                    .map(|files| json!(files))
-                    .map_err(|_| fault("Request declined or cancelled."));
+                    .map(|decision| json!(decision))
+                    .map_err(|_| fault("File request cancelled."));
             }
             Self::Exec | Self::Read | Self::Save => {}
         }
@@ -218,7 +218,7 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                         (
                             "path".into(),
                             JsonSchema::string(Some(
-                                "Optional desktop path hint for the user".into(),
+                                "Exact absolute desktop path if known; otherwise omit it".into(),
                             )),
                         ),
                         (
@@ -232,7 +232,7 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                     Some(false.into()),
                 );
                 (
-                    "Ask the user for shared access. Batch related paths; wait for one decision.",
+                    "Request 1–16 files or folders. Returns approved or denied, any note and only the granted handles. The substituted list marks alternate locations. Use list_access for all handles.",
                     BTreeMap::from([("paths".into(), JsonSchema::array(row, None))]),
                     vec!["paths".into()],
                 )
