@@ -125,7 +125,6 @@ impl ChatWidget {
 enum Page {
     List,
     Note,
-    Alias(TextArea),
     Path(Location),
     Browse(Location, Box<Picker>),
     Details { lines: Vec<String>, offset: usize },
@@ -272,9 +271,9 @@ impl Editor {
         match action {
             Action::Back => self.back(),
             Action::Approve if painted.offers(action) => {
-                if let Some(index) = draft.rows().iter().position(|r| draft.issue(r).is_some()) {
+                if let Some(index) = draft.first_issue() {
                     self.selected = index;
-                    self.error = draft.issue(&draft.rows()[index]);
+                    self.error = draft.issue(index);
                     return;
                 }
                 let draft = draft.clone();
@@ -292,7 +291,7 @@ impl Editor {
             Action::Choose(i) => {
                 if let Some(row) = draft.rows().get(i) {
                     self.selected = i;
-                    self.page = Page::Path(Location::edit(row));
+                    self.page = Page::Path(Location::edit(i, row));
                 }
             }
             Action::Toggle(i) => {
@@ -309,17 +308,9 @@ impl Editor {
                 }
             }
             Action::Add if !draft.requesting() => {
-                self.page = Page::Alias(TextArea::new_single_line());
+                self.page = Page::Path(Location::new(draft.rows().len()));
             }
             Action::Accept => match &self.page {
-                Page::Alias(input) => {
-                    let alias = input.text().trim();
-                    if let Err(e) = draft.check_new_alias(alias) {
-                        self.error = Some(e.to_string());
-                    } else {
-                        self.page = Page::Path(Location::new(alias));
-                    }
-                }
                 Page::Path(location) => self.select_path(location.path()),
                 Page::Note => self.page = Page::List,
                 _ => {}
@@ -372,19 +363,10 @@ impl Editor {
         else {
             return;
         };
-        let alias = location.alias.clone();
+        let index = location.index;
         let mut draft = draft.clone();
         self.run(WorkKind::Inspect, move || {
-            let index = draft
-                .rows()
-                .iter()
-                .position(|row| row.alias() == alias)
-                .unwrap_or(draft.rows().len());
-            let write = draft
-                .rows()
-                .get(index)
-                .is_none_or(codex_host_access::Row::writable);
-            draft.select(&alias, &path, write)?;
+            draft.select(index, &path)?;
             Ok(Update::Selected(draft, index))
         });
     }
@@ -418,7 +400,6 @@ impl Editor {
     fn input(&mut self) -> Option<&mut TextArea> {
         match &mut self.page {
             Page::Note => Some(&mut self.note),
-            Page::Alias(text) => Some(text),
             Page::Path(location) => Some(&mut location.input),
             _ => None,
         }
@@ -484,7 +465,7 @@ impl BottomPaneView for Editor {
         if key.kind == KeyEventKind::Press && key.modifiers.is_empty() {
             match (&self.page, key.code) {
                 (Page::Path(_), Tab) => return self.act(Action::Browse),
-                (Page::Alias(_) | Page::Note | Page::Path(_), Enter) | (Page::Note, Tab) => {
+                (Page::Note | Page::Path(_), Enter) | (Page::Note, Tab) => {
                     return self.act(Action::Accept);
                 }
                 _ => {}

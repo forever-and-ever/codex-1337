@@ -2,6 +2,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from contextlib import ExitStack
@@ -28,20 +29,38 @@ def start(mode: str) -> subprocess.Popen:
 
 def seal(stack: ExitStack, root: Path, original: list[str]) -> subprocess.Popen:
     tree = root / "tree"
+    scope = {"kind": "batch", "protected": [], "startup": []}
+    (entry,) = inspect_paths(scope, {tree: True})
+    entry.update(
+        key="tree", target="/files/tree", cuts=sorted(set(original + entry["cuts"]))
+    )
+    return project(stack, root, scope, [entry])
+
+
+def inspect_paths(scope: dict, paths: dict[Path, bool]) -> list[dict]:
     with start("inspect") as probe:
-        out, _ = probe.communicate(json.dumps([[str(tree)], [], []]), timeout=10)
+        out, _ = probe.communicate(
+            json.dumps([list(map(str, paths)), scope]), timeout=10
+        )
         assert probe.returncode == 0
-        (binding,) = json.loads(out)
-    entry = {
-        "alias": "tree",
-        "binding": binding,
-        "write": True,
-        "cuts": sorted(set(original + binding["cuts"])),
-    }
+    return [
+        {
+            "key": str(path),
+            "target": f"/files{path}",
+            "binding": binding,
+            "write": write,
+            "cuts": binding["cuts"],
+        }
+        for (path, write), binding in zip(paths.items(), json.loads(out), strict=True)
+    ]
+
+
+def project(
+    stack: ExitStack, root: Path, scope: dict, entries: list[dict]
+) -> subprocess.Popen:
     plan = {
-        "entries": [entry],
-        "protected": [],
-        "startup": [],
+        "entries": entries,
+        "scope": scope,
         "scratch": str(root / "scratch"),
         "stage": str(root / "stage"),
     }
@@ -53,8 +72,8 @@ def seal(stack: ExitStack, root: Path, original: list[str]) -> subprocess.Popen:
     return proc
 
 
-def check(proc: subprocess.Popen, expected: str) -> None:
-    packet = {"action": "exec", "command": COMMAND}
+def check(proc: subprocess.Popen, expected: str, command: str = COMMAND) -> None:
+    packet = {"action": "exec", "command": command}
     output, _ = proc.communicate(json.dumps(packet) + "\n", timeout=10)
     assert proc.returncode == 0 and output == expected, (proc.returncode, output)
 
@@ -74,6 +93,7 @@ def exercise(root: Path) -> None:
     (tree / "sub/ordinary").touch()
     (tree / "ordinary").write_text("first\n")
     (root / "other/mounted").touch()
+    (root / "other/unselected").touch()
     (root / "new").write_text("new\n")
     with ExitStack() as stack:
         running = seal(stack, root, [])
@@ -87,6 +107,42 @@ def exercise(root: Path) -> None:
                 mounts.callback(subprocess.run, ["/usr/bin/umount", target], check=True)
             check(running, "second\nfile\nordinary\n")
             check(seal(stack, root, []), "second\n")
+
+            # The controller and both temporary directories sit *beneath*
+            # the requested tree, as for a grant of the filesystem root.
+            profile = tree / "profile"
+            (profile / "stage").mkdir(parents=True)
+            (profile / "scratch").mkdir()
+            (profile / "private").touch()
+            scope = {"kind": "interactive", "profile": str(profile)}
+            here = shlex.quote(f"/files{tree}")
+            entries = inspect_paths(scope, {tree / "sub/mounted": True, tree: False})
+            check(
+                project(stack, profile, scope, entries),
+                "second\n",
+                f"""set -e
+cd {here}
+test ! -e profile/private
+test ! -e sub/unselected
+test -w sub/mounted
+test ! -w ordinary
+cat ordinary
+cat file
+""",
+            )
+            entries = inspect_paths(scope, {tree: True, tree / "sub": False})
+            check(
+                project(stack, profile, scope, entries),
+                "second\n",
+                f"""set -e
+cd {here}
+test ! -e profile/private
+test -f sub/unselected
+test ! -w sub/mounted
+test -w ordinary
+cat ordinary
+""",
+            )
         check(seal(stack, root, ["file", "sub"]), "second\n")
     assert (tree / "sub/ordinary").is_file()
     assert (tree / "file").read_text() == "file\n"

@@ -108,15 +108,11 @@ impl Canvas<'_> {
         offset..count.min(offset + size)
     }
 
-    fn row(&mut self, y: u16, i: usize, row: &Row, selected: bool) {
+    fn row(&mut self, y: u16, i: usize, row: &Row, selected: bool, invalid: bool) {
         let w = self.inner.width;
         let path = target(row);
-        let width = w.saturating_sub(10);
-        let label = if row.resolved() {
-            center_truncate_path(&path, width.into())
-        } else {
-            path
-        };
+        let width = w.saturating_sub(if invalid { 12 } else { 10 });
+        let label = center_truncate_path(&path, width.into());
         let prefix = if selected { "› " } else { "  " };
         let cell = self.rect(y, 0, width + 2);
         truncate_line_with_ellipsis_if_overflow(
@@ -125,6 +121,11 @@ impl Canvas<'_> {
         )
         .render(cell, self.buf);
         self.hits.targets.push((cell, Action::Choose(i)));
+        if invalid {
+            Line::from("!")
+                .style(status_style(StatusTone::Attention))
+                .render(self.rect(y, w - 9, 1), self.buf);
+        }
         self.button(
             y,
             w - 7,
@@ -160,25 +161,13 @@ impl Canvas<'_> {
         }
     }
 
-    fn actions(&mut self, y: u16, draft: &Draft, selected: usize) {
+    fn actions(&mut self, y: u16, draft: &Draft) {
         let request = draft.requesting();
         let n = draft.rows().len();
         let compact = self.inner.width < 39;
         let mut x = 0;
-        if draft
-            .rows()
-            .get(selected)
-            .is_some_and(|row| !row.resolved())
-        {
-            x = self.button(
-                y,
-                x,
-                decision("Enter", "Choose", compact)
-                    .style(accent_style())
-                    .bold(),
-                Action::Choose(selected),
-            );
-        } else if !request || n > 0 {
+        if !request || n > 0 {
+            let blocked = draft.first_issue().is_some();
             let label = if request {
                 format!("Approve {n}")
             } else {
@@ -187,7 +176,13 @@ impl Canvas<'_> {
             x = self.button(
                 y,
                 x,
-                decision("A", &label, compact).style(accent_style()).bold(),
+                decision("A", &label, compact)
+                    .style(if blocked {
+                        secondary_text_style()
+                    } else {
+                        accent_style()
+                    })
+                    .bold(),
                 Action::Approve,
             );
         } else {
@@ -221,13 +216,12 @@ fn decision(key: &str, label: &str, compact: bool) -> Line<'static> {
 }
 
 fn target(row: &Row) -> String {
-    if !row.resolved() {
-        return format!("Choose file or folder…  {}", row.alias());
+    let path = row.path().display().to_string();
+    if row.tree() && !path.ends_with('/') {
+        format!("{path}/")
+    } else {
+        path
     }
-    let path = row
-        .path()
-        .map_or_else(String::new, |p| p.display().to_string());
-    if row.tree() { format!("{path}/") } else { path }
 }
 
 fn hints(width: u16, entries: &[(&str, &str)]) -> Vec<Line<'static>> {
@@ -278,17 +272,10 @@ impl Editor {
     fn context(&self, width: u16, draft: &Draft) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
         let row = draft.rows().get(self.selected);
-        let issue = row.and_then(|r| draft.issue(r));
+        let issue = draft.issue(self.selected);
         if let Some(row) = row {
-            if !row.resolved()
-                && let Some(hint) = row.path()
-            {
-                lines.push(Line::from(center_truncate_path(
-                    &hint.display().to_string(),
-                    width.into(),
-                )));
-            } else if row.resolved()
-                && Line::from(target(row)).width() > usize::from(width.saturating_sub(10))
+            if Line::from(target(row)).width()
+                > usize::from(width.saturating_sub(if issue.is_some() { 12 } else { 10 }))
             {
                 let full = wrapped(&target(row), width);
                 if full.len() <= 3 {
@@ -297,31 +284,38 @@ impl Editor {
                     lines.push(shortcut("?", "Full path"));
                 }
             }
-            if let Some(old) = draft.original().get(row.alias())
-                && (draft.requesting()
-                    || old.writable() != row.writable()
-                    || row.path() != Some(old.path()))
+            if let Some(old) = draft.existing(row)
+                && (draft.requesting() || old.writable() != row.writable())
             {
                 lines.push(
-                    Line::from(format!(
-                        "/files/{}  ·  currently {}",
-                        row.alias(),
-                        mode(old.writable())
-                    ))
-                    .style(secondary_text_style()),
+                    Line::from(format!("Currently {}", mode(old.writable())))
+                        .style(secondary_text_style()),
                 );
-            } else if !draft.requesting() {
+            }
+            if row.named() {
                 lines.push(
-                    Line::from(format!("/files/{}", row.alias())).style(secondary_text_style()),
+                    Line::from("Reselect to share the full path.").style(secondary_text_style()),
+                );
+            }
+            let cuts = row.exclusion_count();
+            if cuts > 0 {
+                lines.push(
+                    Line::from(format!("Excluded: {cuts}  ·  ? Details"))
+                        .style(secondary_text_style()),
                 );
             }
         }
-        if let Some(alias) = draft.retained() {
+        if let Some(path) = draft.retained() {
             lines.push(
-                Line::from(format!("/files/{alias} stays shared.")).style(secondary_text_style()),
+                Line::from(format!("{} stays shared.", path.display()))
+                    .style(secondary_text_style()),
             );
         }
-        let issue = issue.filter(|_| row.is_none_or(|r| r.path().is_some()));
+        let issue = issue.or_else(|| {
+            draft
+                .first_issue()
+                .map(|_| "Edit or remove rows marked !".to_owned())
+        });
         if let Some(error) = self.error.as_ref().or(issue.as_ref()) {
             lines.extend(
                 wrapped(error, width)
@@ -361,7 +355,7 @@ impl Editor {
         if self.pending.is_some() {
             canvas.line(end, "Checking files…".bold());
         } else {
-            canvas.actions(end, draft, self.selected);
+            canvas.actions(end, draft);
         }
         let info = self.context(w, draft);
         let spare = end.saturating_sub(
@@ -394,7 +388,7 @@ impl Editor {
         }
         let window = canvas.window(start, end, rows.len(), self.selected);
         for (y, i) in (start..end).zip(window) {
-            canvas.row(y, i, &rows[i], i == self.selected);
+            canvas.row(y, i, &rows[i], i == self.selected, draft.issue(i).is_some());
         }
     }
 
@@ -403,17 +397,9 @@ impl Editor {
         let h = canvas.inner.height;
         match &self.page {
             Page::List | Page::Note => self.list(canvas, draft),
-            Page::Path(_) | Page::Alias(_) => {
-                let (title, input) = match &self.page {
-                    Page::Path(location) => (
-                        format!("Choose file or folder  ·  /files/{}", location.alias),
-                        &location.input,
-                    ),
-                    Page::Alias(text) => ("Name under /files".to_owned(), text),
-                    _ => return,
-                };
-                canvas.line(0, title.bold());
-                canvas.input(2, 0, input);
+            Page::Path(location) => {
+                canvas.line(0, "Desktop path".bold());
+                canvas.input(2, 0, &location.input);
                 if let Some(error) = &self.error {
                     for (y, line) in (3..h - 1).zip(wrapped(error, w)) {
                         canvas.line(
@@ -422,10 +408,8 @@ impl Editor {
                         );
                     }
                 }
-                let mut x = canvas.button(h - 1, 0, shortcut("Enter", "Use"), Action::Accept);
-                if matches!(self.page, Page::Path(_)) {
-                    x = canvas.button(h - 1, x, shortcut("Tab", "Browse"), Action::Browse);
-                }
+                let x = canvas.button(h - 1, 0, shortcut("Enter", "Use"), Action::Accept);
+                let x = canvas.button(h - 1, x, shortcut("Tab", "Browse"), Action::Browse);
                 canvas.button(h - 1, x, shortcut("Esc", "Back"), Action::Back);
             }
             Page::Browse(_, picker) => {
@@ -497,9 +481,7 @@ impl Renderable for Editor {
                     self.hints(w, draft.requesting()).len() + self.context(w, draft).len();
                 n + controls + if draft.requesting() { 7 } else { 4 }
             }
-            Page::Path(_) | Page::Alias(_) => {
-                6 + self.error.as_ref().map_or(0, |e| wrapped(e, w).len())
-            }
+            Page::Path(_) => 6 + self.error.as_ref().map_or(0, |e| wrapped(e, w).len()),
             Page::Browse(_, picker) => picker.items_len().clamp(3, 9) + 5,
             Page::Details { .. } => 12,
         };

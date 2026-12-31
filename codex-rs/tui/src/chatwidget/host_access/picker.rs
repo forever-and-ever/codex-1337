@@ -9,21 +9,21 @@ use codex_host_access::Row;
 use crate::bottom_pane::TextArea;
 
 pub(super) struct Location {
-    pub alias: String,
+    pub index: usize,
     pub input: TextArea,
 }
 
 impl Location {
-    pub fn new(alias: &str) -> Self {
+    pub fn new(index: usize) -> Self {
         Self {
-            alias: alias.to_owned(),
+            index,
             input: TextArea::new_single_line(),
         }
     }
 
-    pub fn edit(row: &Row) -> Self {
-        let mut location = Self::new(row.alias());
-        if let Some(path) = row.path().and_then(Path::to_str) {
+    pub fn edit(index: usize, row: &Row) -> Self {
+        let mut location = Self::new(index);
+        if let Some(path) = row.path().to_str() {
             location.replace(path);
         }
         location
@@ -137,30 +137,25 @@ impl Picker {
 pub(super) fn details(draft: &Draft, index: usize, note: &str) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(row) = draft.rows().get(index) {
-        lines.push(format!("/files/{}  {}", row.alias(), mode(row.writable())));
-        if let Some(path) = row.path() {
-            lines.push(path.display().to_string());
-        }
+        lines.push(format!(
+            "{}  {}",
+            row.path().display(),
+            mode(row.writable())
+        ));
         if let Some(suggestion) = row.suggestion() {
             lines.push(suggestion.reason.clone());
-            if let Some(hint) = &suggestion.path
-                && row.path() != Some(codex_host_access::desktop_path(hint).as_path())
-            {
-                lines.push(format!("Requested: {hint}"));
+            if row.path() != codex_host_access::desktop_path(&suggestion.path) {
+                lines.push(format!("Requested: {}", suggestion.path));
             }
         }
-        if let Some(grant) = draft.original().get(row.alias()) {
-            lines.push(format!(
-                "Shared: {}  {}",
-                grant.path().display(),
-                mode(grant.writable())
-            ));
+        if let Some(grant) = draft.existing(row) {
+            lines.push(format!("Currently {}", mode(grant.writable())));
         }
         if row.resolved() {
             match draft.exclusions(row) {
                 Ok(cuts) => lines.extend(
                     cuts.iter()
-                        .map(|cut| format!("Excluded: {}", cut.display())),
+                        .map(|cut| format!("Excluded: {}", row.path().join(cut).display())),
                 ),
                 Err(e) => lines.push(e.to_string()),
             }
@@ -173,11 +168,12 @@ pub(super) fn details(draft: &Draft, index: usize, note: &str) -> Vec<String> {
     }
     lines.extend([
         "Forks, side chats and workers share access until revoked. Rewind keeps it.".into(),
-        "Folders include future files, not nested mounts. Select real paths, not symlinks.".into(),
+        "Folders include future files, not nested mounts or the active Host profile.".into(),
+        "The agent sees approved desktop paths under /files.".into(),
         "Revocation affects new commands, not running ones or copies.".into(),
     ]);
     if draft.requesting() {
-        lines.push("Removing a request leaves existing access intact. The agent receives handles and your note, not desktop paths.".into());
+        lines.push("Removing a request leaves existing access intact.".into());
     }
     lines
 }

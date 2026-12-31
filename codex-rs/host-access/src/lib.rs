@@ -54,6 +54,8 @@ struct Ledger {
 #[serde(deny_unknown_fields)]
 struct Table {
     revision: u64,
+    // Absolute keys mirror the desktop. A single relative component is a
+    // private name issued by an earlier Host or an explicit batch alias.
     grants: BTreeMap<String, Grant>,
 }
 
@@ -74,7 +76,15 @@ struct Binding {
     cuts: Vec<PathBuf>,
 }
 
-/// Public projection. No source names, paths, cuts or filesystem errors.
+/// The handle shown to the model is the exact mount destination.
+fn destination(key: &str) -> String {
+    match key {
+        "/" => "/files".into(),
+        path if path.starts_with('/') => format!("/files{path}"),
+        name => format!("/files/{name}"),
+    }
+}
+
 #[derive(Serialize, Debug, PartialEq, Eq)]
 pub struct Handle {
     pub path: String,
@@ -86,15 +96,15 @@ impl Table {
     fn handles(&self) -> Vec<Handle> {
         self.grants
             .iter()
-            .map(|(alias, grant)| grant.handle(alias))
+            .map(|(key, grant)| grant.handle(key))
             .collect()
     }
 }
 
 impl Grant {
-    fn handle(&self, alias: &str) -> Handle {
+    fn handle(&self, key: &str) -> Handle {
         Handle {
-            path: format!("/files/{alias}"),
+            path: destination(key),
             tree: self.tree(),
             write: self.write,
         }
@@ -159,11 +169,20 @@ impl Desk {
             .append(true)
             .open(self.root.join("lock"))?;
         lock.lock()?;
-        let ledger = match File::open(self.root.join("families.json")) {
+        let ledger: Ledger = match File::open(self.root.join("families.json")) {
             Ok(file) => serde_json::from_reader(file)?,
             Err(e) if e.kind() == ErrorKind::NotFound => Ledger::default(),
             Err(e) => return Err(e.into()),
         };
+        for table in ledger.tables.values() {
+            for (key, grant) in &table.grants {
+                ensure!(
+                    operator::alias_ok(key)
+                        || (grant.path().is_absolute() && grant.path().to_str() == Some(key)),
+                    "Invalid Host file mapping"
+                );
+            }
+        }
         Ok(Locked {
             _lock: lock,
             ledger,

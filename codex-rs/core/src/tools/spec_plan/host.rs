@@ -138,9 +138,9 @@ impl FileTool {
             }
             Self::Request => {
                 let request: Request = serde_json::from_str(arguments)
-                    .map_err(|_| fault("Expected paths with an alias and reason."))?;
+                    .map_err(|_| fault("Each item needs a desktop path and reason. Ask in chat if the path is unknown."))?;
                 let reply = family.request(request.paths)
-                    .map_err(|_| fault("Request pending or invalid. Use 1–16 unique short aliases and a reason for each."))?;
+                    .map_err(|_| fault("Request pending or invalid. Give 1–16 distinct absolute desktop paths with reasons. Ask in chat if unknown."))?;
                 return reply
                     .answer()
                     .await
@@ -225,17 +225,13 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                 let row = JsonSchema::object(
                     BTreeMap::from([
                         (
-                            "alias".into(),
-                            JsonSchema::string(Some("Short name under /files, e.g. unit".into())),
-                        ),
-                        (
                             "reason".into(),
                             JsonSchema::string(Some("What you need and why".into())),
                         ),
                         (
                             "path".into(),
                             JsonSchema::string(Some(
-                                "Exact absolute desktop path if known; otherwise omit it".into(),
+                                "Absolute desktop path, before the /files prefix. Ask in chat if unknown.".into(),
                             )),
                         ),
                         (
@@ -245,11 +241,11 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                             )),
                         ),
                     ]),
-                    Some(vec!["alias".into(), "reason".into()]),
+                    Some(vec!["path".into(), "reason".into()]),
                     Some(false.into()),
                 );
                 (
-                    "Request 1–16 files or folders. Returns approved or denied, any note and only the granted handles. The substituted list marks alternate locations. Use list_access for all handles.",
+                    "Request 1–16 desktop paths. Returns approved or denied, any note, granted paths under /files and any substitutions. Use list_access for all grants.",
                     BTreeMap::from([("paths".into(), JsonSchema::array(row, None))]),
                     vec!["paths".into()],
                 )

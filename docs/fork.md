@@ -691,22 +691,33 @@ Approve the graphical password prompt. Over SSH, enable X11 forwarding.
 the controller, not your home. The start directory is a picker hint.
 Even Full Access stays inside the file view.
 
-In **New Files Request**, press **A** to approve the listed paths or
-**D** to deny. **F** adds a note to either answer. **Esc** leaves the
-request pending; reopen it with `/access`.
+**New Files Request** lists the desktop paths the agent wants. If it
+doesn't know the location, it asks in chat. **A** approves the edited
+list; **D** denies it. **F** adds a note to either answer. **Esc** leaves
+the request pending; reopen it with `/access`.
 
-- **Enter** chooses or replaces a path. Type or paste it, or press **Tab**
-  to browse. Choose the real location, not a symlink.
+- **Enter** replaces a path. Type or paste it, or press **Tab** to browse.
+  Choose the real location, not a symlink.
 - **Space** switches between read-only `[r]` and read/write `[rw]`.
   Requests start read/write unless the agent asks for less. **Del** drops
   a request row; **U** undoes it. Dropping a row never revokes access.
-- The agent receives your decision, note and only the approved handles
-  (such as `/files/config`). A substituted handle is marked as such.
-  Browsing and source paths stay private unless you put them in the note.
+- **!** marks a row that blocks approval. **A** jumps to the first one.
+  Fix it or remove it. **?** shows the full path and exclusions.
 
-After the first message, use `/access` without a pending request to
-manage the shared table. **+** adds a handle, **Del** revokes it and
-**A** applies the edits. **?** shows scope and exclusions.
+After the first message, use `/access` without a pending request to manage
+the shared table. **+** takes a desktop path, **Del** revokes it and **A**
+applies the edits.
+
+The agent sees each approved path under `/files`, including paths you
+supply or substitute. Sharing `/home/alice/notes/todo` gives it
+`/files/home/alice/notes/todo`, not the rest of `notes`. Old named
+grants keep their private names until you reselect or approve them again.
+Browsing, failed lookups and denials don't disclose new locations.
+
+Interactive grants follow your Unix permissions, including for installed
+software. Selecting `/` shares the root filesystem, not a desktop shell.
+The active Host profile stays outside its own view. Fixed desktop
+[jobs](lands.md#daily-use) keep their separate policy and named paths.
 
 - Forks, asides and workers share the live table. Resume and rewind keep
   it. Unrelated Host chats start empty. Older Host transcripts without
@@ -861,8 +872,9 @@ accounting, activity charts and reload diagnostics stay local.
 - **Other model calls.** Summaries, workers, reviews and searches can send
   context separately. See [Provider data](#provider-data) for routing.
 - **Accounts.** Login, token refresh, model lists, quota and billing reads
-  contact the relevant service. Some refresh in the background. Reset
-  checks and redemption use the enrolled account.
+  contact the relevant service. Per-chat billing reads send thread IDs,
+  including when Agents refreshes costs. Reset checks and redemption
+  use the enrolled account.
 - **Other destinations.** Standalone update checks contact GitHub unless
   `check_for_update_on_startup` is off. Configured MCP servers, plugins,
   hooks and commands can contact their own services. Direct page reads

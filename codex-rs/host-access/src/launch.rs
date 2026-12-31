@@ -39,7 +39,34 @@ fn builder(mode: &str) -> Command {
     command
 }
 
-fn protected(root: &Path) -> Result<Vec<PathBuf>> {
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+enum Scope {
+    Interactive {
+        profile: PathBuf,
+    },
+    Batch {
+        protected: Vec<PathBuf>,
+        startup: Vec<PathBuf>,
+    },
+}
+
+impl Scope {
+    fn interactive(root: &Path) -> Result<Self> {
+        Ok(Self::Interactive {
+            profile: root.parent().context("No Host profile")?.to_owned(),
+        })
+    }
+
+    fn batch(root: &Path) -> Result<Self> {
+        Ok(Self::Batch {
+            protected: batch_protected(root)?,
+            startup: batch_startup_paths()?,
+        })
+    }
+}
+
+fn batch_protected(root: &Path) -> Result<Vec<PathBuf>> {
     let home = std::env::home_dir()
         .context("No operator home")?
         .canonicalize()?;
@@ -81,7 +108,7 @@ fn protected(root: &Path) -> Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn startup_paths() -> Result<Vec<PathBuf>> {
+fn batch_startup_paths() -> Result<Vec<PathBuf>> {
     let home = std::env::home_dir()
         .context("No operator home")?
         .canonicalize()?;
@@ -114,11 +141,11 @@ enum Inspection {
     Unavailable(String),
 }
 
-fn probe(paths: &[&Path], sealed: &[PathBuf]) -> Result<Vec<Result<Binding, String>>> {
+fn probe(paths: &[&Path], scope: &Scope) -> Result<Vec<Result<Binding, String>>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
-    let bytes = serde_json::to_vec(&(paths, sealed, startup_paths()?))?;
+    let bytes = serde_json::to_vec(&(paths, scope))?;
     let mut proc = builder("inspect").spawn()?;
     let written = proc
         .stdin
@@ -144,11 +171,15 @@ fn probe(paths: &[&Path], sealed: &[PathBuf]) -> Result<Vec<Result<Binding, Stri
 }
 
 pub(super) fn lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, String>>> {
-    probe(paths, &protected(root)?)
+    probe(paths, &Scope::interactive(root)?)
 }
 
-fn snapshot(paths: &[&Path], sealed: &[PathBuf]) -> Result<Vec<Binding>> {
-    probe(paths, sealed)?
+pub(super) fn batch_lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, String>>> {
+    probe(paths, &Scope::batch(root)?)
+}
+
+fn snapshot(paths: &[&Path], scope: &Scope) -> Result<Vec<Binding>> {
+    probe(paths, scope)?
         .into_iter()
         .map(|b| b.map_err(anyhow::Error::msg))
         .collect()
@@ -165,9 +196,9 @@ pub(super) fn validate_batch(
     let plan = prepare(family, table, &stage, true)?;
     for entry in &plan.entries {
         ensure!(
-            !selected(entry.alias) || entry.binding == table.grants[entry.alias].binding,
+            !selected(entry.key) || entry.binding == table.grants[entry.key].binding,
             "Selection changed. Choose {} again.",
-            entry.alias
+            entry.binding.path.display()
         );
     }
     let mut proc = builder("prepare").spawn()?;
@@ -181,7 +212,7 @@ pub(super) fn validate_batch(
         "Cannot mount this selection. Check /access for missing files or changed mounts."
     );
     ensure!(
-        capture(table, &plan.protected)?
+        capture(table, &plan.scope)?
             .iter()
             .eq(plan.entries.iter().map(|entry| &entry.binding)),
         "Files changed during approval. Choose the affected path again."
@@ -190,14 +221,15 @@ pub(super) fn validate_batch(
 }
 
 pub(super) fn inspect(root: &Path, path: &Path) -> Result<Binding> {
-    snapshot(&[path], &protected(root)?)?
+    snapshot(&[path], &Scope::interactive(root)?)?
         .pop()
         .context("No selected file")
 }
 
 #[derive(Serialize)]
 struct Entry<'a> {
-    alias: &'a str,
+    key: &'a str,
+    target: String,
     binding: Binding,
     cuts: Vec<PathBuf>,
     write: bool,
@@ -206,20 +238,19 @@ struct Entry<'a> {
 #[derive(Serialize)]
 struct Plan<'a> {
     entries: Vec<Entry<'a>>,
-    protected: Vec<PathBuf>,
-    startup: Vec<PathBuf>,
+    scope: Scope,
     stage: &'a Path,
     scratch: PathBuf,
 }
 
-fn capture(table: &Table, sealed: &[PathBuf]) -> Result<Vec<Binding>> {
+fn capture(table: &Table, scope: &Scope) -> Result<Vec<Binding>> {
     snapshot(
         &table
             .grants
             .values()
             .map(crate::Grant::path)
             .collect::<Vec<_>>(),
-        sealed,
+        scope,
     )
 }
 
@@ -255,10 +286,14 @@ fn prepare<'a>(
     write: bool,
 ) -> Result<Plan<'a>> {
     let root = &family.desk.root;
-    let protected = protected(root)?;
-    let live = capture(table, &protected)?;
+    let scope = if family.desk.batch.is_some() {
+        Scope::batch(root)?
+    } else {
+        Scope::interactive(root)?
+    };
+    let live = capture(table, &scope)?;
     let mut entries = Vec::new();
-    for ((alias, grant), binding) in table.grants.iter().zip(live) {
+    for ((key, grant), binding) in table.grants.iter().zip(live) {
         let saved = &grant.binding;
         ensure!(
             binding.identity == saved.identity
@@ -268,7 +303,8 @@ fn prepare<'a>(
         );
         let cuts = exclusions(saved, &binding);
         entries.push(Entry {
-            alias,
+            key,
+            target: crate::destination(key),
             binding,
             cuts,
             write: law::writable(grant.write, write),
@@ -278,8 +314,7 @@ fn prepare<'a>(
     private_dir(&scratch)?;
     Ok(Plan {
         entries,
-        protected,
-        startup: startup_paths()?,
+        scope,
         stage: stage.path(),
         scratch,
     })
@@ -370,7 +405,7 @@ impl Family {
         ensure!(body.len() <= 96 * 1024, "Action exceeds 96 KiB");
         let table = self.with_table(|_, table| table.clone())?;
         let stage = TempDir::new_in(&self.desk.root)?;
-        let (stage, table, mut packet, bindings, protected) =
+        let (stage, table, mut packet, bindings, scope) =
             tokio::task::spawn_blocking(move || -> Result<_> {
                 let plan = prepare(self, &table, &stage, write)?;
                 let packet = serde_json::to_vec(&plan)?;
@@ -379,8 +414,8 @@ impl Family {
                     .into_iter()
                     .map(|e| e.binding)
                     .collect::<Vec<_>>();
-                let protected = plan.protected;
-                Ok((stage, table, packet, bindings, protected))
+                let scope = plan.scope;
+                Ok((stage, table, packet, bindings, scope))
             })
             .await??;
         let mut proc = tokio::process::Command::from(builder("prepare"))
@@ -398,7 +433,7 @@ impl Family {
         // the operator namespace; the new mount namespace has different IDs.
         drop(stage);
         let revision = table.revision;
-        let latest = tokio::task::spawn_blocking(move || capture(&table, &protected)).await??;
+        let latest = tokio::task::spawn_blocking(move || capture(&table, &scope)).await??;
         ensure!(latest == bindings, "Host mounts changed during preparation");
         let payload = self
             .with_table(|owner, current| {

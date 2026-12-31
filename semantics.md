@@ -53,14 +53,28 @@ not executable. Preserve the records. No thread in a land joins a Host family.
 Only the operator may commit a batch against the displayed family and
 revision. Apply all changes durably or none. A canceled request, stale
 answer, lost controller or missing grant cannot authorize work. A request
-is a suggestion, not an existence oracle. The operator sees the selected
-desktop objects, rights, audience and scope. Sources stay private.
+requires a concrete desktop path for every item. It is a suggestion, not
+an existence oracle. The operator sees the paths, rights, audience and
+scope. Only approved locations, including substitutions, enter the model
+view. A browsing path, failed lookup or denial never discloses a new path.
+
+For an interactive selection p on the desktop, its image is /files followed
+by p. In particular / maps to /files. Insert only the ancestors needed to
+reach selected objects; never import their siblings. The projection is
+injective and preserves ancestry. No path category narrows interactive
+authority: ordinary files and trees are bounded by the operator's Unix
+rights, the grant and the turn. Live kernel interfaces are not ordinary
+files. The active controller profile is outside its own projection, even
+through an ancestor. Report exclusions to the operator. This is not an
+unconfined shell. Fixed batch grants keep their named handles and policy.
+Do not disclose the sources of previously approved private handles on
+upgrade; only an explicit selection may publish their paths.
 
 For a request, let T be the displayed table and E the retained rows of
 the request, resolved to inspected objects and edited rights. Approval
 requires nonempty E. Commit T overridden by E, then report exactly E as
-handles, including repeated grants. An existing alias cannot silently
-change objects. Omitting a row never revokes access, including access
+projected paths, including repeated grants. An existing grant cannot
+silently change objects. Omitting a row never revokes access, including access
 through an existing tree. Denial changes nothing and reports no grants.
 Both decisions carry the operator's note, if any. Deferral, cancellation
 and failed validation are not decisions. Only explicit management edits
@@ -82,7 +96,7 @@ explicit exceptions. No cwd, home, project instructions, hooks, plugin,
 user environment, session storage or implicit file tool comes with the
 password, a broader sandbox preset or a model request. Only explicit user
 input, reviewed assets, permitted history and scoped outputs may enter
-the model context. Other operator edits and source paths stay outside it.
+the model context. Other operator edits and unapproved source paths stay outside it.
 An attachment provides its bytes, not a path grant. Unsupported adapters
 stay off. No retry with desktop authority.
 

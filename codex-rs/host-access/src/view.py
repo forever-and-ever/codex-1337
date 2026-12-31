@@ -18,6 +18,7 @@ BIND = 4096
 RECURSIVE = 16384
 PRIVATE = 1 << 18
 OPEN_TREE_CLONE = 1
+AT_RECURSIVE = 0x8000
 NOFOLLOW = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
 MOUNT_ID = 0x4000
 BIRTH = 0x800
@@ -111,8 +112,8 @@ def layout(pid: str = "self") -> list[tuple[Path, str, str]]:
     return rows
 
 
-def boundaries(root: Path) -> list[str]:
-    names = set()
+def boundaries(root: Path, extra: set[Path] | None = None) -> list[str]:
+    names = set(extra or ())
     for point, _, _ in layout():
         if point != root and point.is_relative_to(root):
             names.add(point.relative_to(root))
@@ -154,56 +155,96 @@ def identify(fd: int) -> tuple[bool, str]:
     return tree, f"{boot}:{mount_id}:{info.st_dev}:{info.st_ino}:{birth[0]}:{birth[1]}"
 
 
-def inspect(path: Path, protected: list[Path], startup: list[Path]) -> dict:
+def backing(fd: int, path: Path) -> Path:
+    mount_id = next(
+        s.split()[1]
+        for s in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
+        if s.startswith("mnt_id:")
+    )
+    point, _, root = next(row for row in layout() if row[1] == mount_id)
+    return Path(root) / path.relative_to(point)
+
+
+class ControllerState(ValueError):
+    pass
+
+
+def controller_cuts(fd: int, path: Path, profile: Path) -> set[Path]:
+    """The controller must not be writable through its own child view."""
+    routes = [(path, profile)]
+    control = open_path(profile)
+    try:
+        if os.fstat(fd).st_dev == os.fstat(control).st_dev:
+            routes.append((backing(fd, path), backing(control, profile)))
+    finally:
+        os.close(control)
+    cuts = set()
+    for route, private in routes:
+        if route.is_relative_to(private):
+            raise ControllerState
+        if private.is_relative_to(route):
+            cuts.add(private.relative_to(route))
+    return cuts
+
+
+def inspect(path: Path, scope: dict) -> dict:
     fd = open_path(path)
     try:
         tree, identity = identify(fd)
-        # Match both the selected route and the underlying filesystem location
-        # of a bind alias. No grant includes the controller's private roots.
-        mount_id = next(
-            s.split()[1]
-            for s in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
-            if s.startswith("mnt_id:")
-        )
-        point, _, root = next(row for row in layout() if row[1] == mount_id)
-        routes = path, Path(root) / path.relative_to(point)
-        for route in routes:
-            require(
-                route.is_absolute()
-                and all(
-                    not route.is_relative_to(p) and not p.is_relative_to(route)
-                    for p in protected
-                )
+        extra = set()
+        if scope["kind"] == "interactive":
+            extra = controller_cuts(fd, path, Path(scope["profile"]))
+            if not os.access(path, os.R_OK | (os.X_OK if tree else 0)):
+                raise PermissionError
+            # A directory can contain writable files even when its owner
+            # forbids creating entries. Unix still checks each operation.
+            read_only = bool(os.statvfs(path).f_flag & os.ST_RDONLY) or (
+                not tree and not os.access(path, os.W_OK)
             )
-        read_only = any(
-            route.is_relative_to(p) or p.is_relative_to(route)
-            for route in routes
-            for p in startup
-        )
+        else:
+            require(scope["kind"] == "batch")
+            routes = path, backing(fd, path)
+            for route in routes:
+                require(
+                    route.is_absolute()
+                    and all(
+                        not route.is_relative_to(p) and not p.is_relative_to(route)
+                        for p in map(Path, scope["protected"])
+                    )
+                )
+            read_only = any(
+                route.is_relative_to(p) or p.is_relative_to(route)
+                for route in routes
+                for p in map(Path, scope["startup"])
+            )
         return {
             "path": str(path),
             "tree": tree,
             "identity": identity,
-            "cuts": boundaries(path),
+            "cuts": boundaries(path, extra),
             "read_only": read_only,
         }
     finally:
         os.close(fd)
 
 
-def preview(path: str, protected: list[Path], startup: list[Path]) -> dict | str:
-    """A missing or indirect hint must not discard its valid neighbours."""
+def preview(path: str, scope: dict) -> dict | str:
     if not path.startswith("/") or path.startswith("//") or ".." in Path(path).parts:
         return "Enter an absolute path without '..'."
     try:
-        return inspect(Path(path), protected, startup)
-    except FileNotFoundError:
-        return "Not found. Choose another location."
+        return inspect(Path(path), scope)
+    except (FileNotFoundError, NotADirectoryError):
+        return "Not found. Enter to edit or Del to remove."
     except IndirectPath:
         return "Symlink in path. Choose the real location."
+    except ControllerState:
+        return "Active Host profile. Select a different location."
+    except PermissionError:
+        return "Your account cannot read this path."
     except (ValueError, OSError):
-        pass
-    return "Unavailable or protected. Choose another file or folder."
+        if scope["kind"] == "batch":
+            return "Unavailable or protected."
+        return "Cannot bind this object. Choose a regular file or folder."
 
 
 def seal(plan: dict) -> NoReturn:
@@ -211,14 +252,7 @@ def seal(plan: dict) -> NoReturn:
     for entry in plan["entries"]:
         binding = entry["binding"]
         path = Path(binding["path"])
-        require(
-            inspect(
-                path,
-                list(map(Path, plan["protected"])),
-                list(map(Path, plan["startup"])),
-            )
-            == binding
-        )
+        require(inspect(path, plan["scope"]) == binding)
         require(not (entry["write"] and binding["read_only"]))
         fd = open_path(path)
         require(identify(fd) == (binding["tree"], binding["identity"]))
@@ -243,12 +277,14 @@ def seal(plan: dict) -> NoReturn:
     )
 
 
-def mask(place: Path, empty: Path) -> Path:
+def mask(place: Path, empty: Path, scaffold: Path | None) -> Path:
     """Attach to an existing object, never create a mount target in user files."""
     dest = open_path(place)
     try:
-        tree, _ = identify(dest)
-        cover = empty / ("dir" if tree else "file")
+        tree = stat.S_ISDIR(os.fstat(dest).st_mode)
+        require(tree or stat.S_ISREG(os.fstat(dest).st_mode))
+        require(tree or scaffold is None)
+        cover = scaffold or empty / ("dir" if tree else "file")
         clone = checked(
             libc.open_tree(-100, os.fsencode(cover), OPEN_TREE_CLONE | os.O_CLOEXEC)
         )
@@ -359,6 +395,63 @@ except (OSError, ValueError) as exc:
 """
 
 
+def destinations(entries: list[dict]) -> dict[Path, dict]:
+    roots = {}
+    for entry in entries:
+        source = Path(entry["binding"]["path"])
+        key = entry["key"]
+        if key.startswith("/"):
+            require(key == str(source))
+            target = Path("/files") / source.relative_to("/")
+        else:
+            require(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,47}", key) is not None)
+            target = Path("/files") / key
+        require(str(target) == entry["target"] and target not in roots)
+        roots[target] = entry
+    # Never ask bwrap to create a destination in a desktop directory.
+    # A nested root can only land on a cut or in its private scaffold.
+    for target, entry in roots.items():
+        for parent in target.parents:
+            if parent in roots:
+                require(
+                    entry["key"].startswith("/")
+                    and roots[parent]["key"].startswith("/")
+                )
+                require(
+                    any(
+                        target.is_relative_to(parent / cut)
+                        for cut in roots[parent]["cuts"]
+                    )
+                )
+                break
+    return dict(sorted(roots.items()))
+
+
+def scaffolds(empty: Path, roots: dict[Path, dict]) -> dict[Path, Path]:
+    """Only a separately approved descendant needs real parents inside a cut."""
+    result = {}
+    for target, entry in roots.items():
+        for cut in entry["cuts"]:
+            boundary = target / cut
+            if boundary in roots:
+                continue
+            for child, item in roots.items():
+                if not child.is_relative_to(boundary):
+                    continue
+                if any(
+                    p in roots and p.is_relative_to(boundary) for p in child.parents
+                ):
+                    continue
+                base = result.setdefault(boundary, empty / str(len(result)))
+                place = base / child.relative_to(boundary)
+                place.parent.mkdir(parents=True, exist_ok=True)
+                if item["binding"]["tree"]:
+                    place.mkdir()
+                else:
+                    place.touch()
+    return result
+
+
 def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, dict]:
     def keep(fd: int) -> int:
         stack.callback(os.close, fd)
@@ -366,11 +459,38 @@ def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, d
 
     mount("none", Path("/"), RECURSIVE | PRIVATE)
     tmp = Path(plan["stage"])
+    roots = destinations(plan["entries"])
+    # Clone before mounting the stage. A grant of / or of an ancestor
+    # of the profile must not pick up the builder's own temporary mounts.
+    for entry in roots.values():
+        binding = entry["binding"]
+        source = Path(binding["path"])
+        held = keep(entry["fd"])
+        # The original descriptor pins identity, but its mount ID belongs
+        # to the parent namespace. Resolve cuts against this namespace.
+        local = keep(open_path(source))
+        require(os.path.samestat(os.fstat(held), os.fstat(local)))
+        scope = plan["scope"]
+        cuts = (
+            controller_cuts(local, source, Path(scope["profile"]))
+            if scope["kind"] == "interactive"
+            else set()
+        )
+        require(boundaries(source, cuts) == binding["cuts"])
+        entry["mounts"] = boundaries(source)
+        entry["clone"] = keep(
+            checked(
+                libc.open_tree(
+                    local, b"", EMPTY | OPEN_TREE_CLONE | AT_RECURSIVE | os.O_CLOEXEC
+                )
+            )
+        )
     mount("tmpfs", tmp, 2 | 4 | 8, b"tmpfs")
     empty = tmp / "covers"
     empty.mkdir()
     (empty / "dir").mkdir()
     (empty / "file").touch()
+    parents = scaffolds(empty, roots)
     mount(str(empty), empty, BIND)
     mount("none", empty, BIND | 32 | 1 | 2 | 4 | 8)
     seccomp = keep(filters())
@@ -416,7 +536,7 @@ def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, d
         "/dev",
         "--tmpfs",
         "/tmp",
-        "--dir",
+        "--dir" if Path("/files") in roots else "--tmpfs",
         "/files",
         "--seccomp",
         str(seccomp),
@@ -432,26 +552,18 @@ def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, d
     expected[Path("/work")] = (scratch, True)
     args.extend(["--bind", str(scratch), "/work"])
     counts = {}
-    for index, entry in enumerate(plan["entries"]):
+    for index, (target, entry) in enumerate(roots.items()):
         binding = entry["binding"]
-        source = Path(binding["path"])
-        held = keep(entry["fd"])
-        require(
-            os.path.samestat(os.fstat(held), source.stat())
-            and boundaries(source) == binding["cuts"]
-        )
-        alias = entry["alias"]
-        require(re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,47}", alias) is not None)
-        target = Path("/files") / alias
+        held = entry["fd"]
         staged = tmp / str(index)
         if binding["tree"]:
             staged.mkdir()
         else:
             staged.touch()
-        mount(str(source), staged, BIND | RECURSIVE)
+        checked(libc.move_mount(entry["clone"], b"", -100, os.fsencode(staged), 0x04))
         require(
             os.path.samestat(os.fstat(held), staged.stat())
-            and boundaries(staged) == binding["cuts"]
+            and boundaries(staged) == entry["mounts"]
         )
         # Count even the covered layers. There must be no unexplained mount in the result.
         for point, _, _ in layout():
@@ -461,8 +573,8 @@ def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, d
         for name in entry["cuts"]:
             cut = Path(name)
             require(not cut.is_absolute() and ".." not in cut.parts and bool(cut.parts))
-            cover = mask(staged / cut, empty)
             dest = target / cut
+            cover = mask(staged / cut, empty, parents.get(dest))
             expected[dest] = (cover, False)
             counts[dest] = counts.get(dest, 0) + 1
         fd = keep(open_path(staged))
@@ -470,6 +582,11 @@ def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, d
         write = entry["write"]
         expected[target] = (staged, write)
         args.extend(["--bind-fd" if write else "--ro-bind-fd", str(fd), str(target)])
+    if Path("/files") not in roots:
+        # Synthetic parents are navigation only. A save beside a selected
+        # file must not succeed on an ephemeral copy.
+        args.extend(["--remount-ro", "/files"])
+        counts[Path("/files")] = 1
     return args, descriptors, expected, counts
 
 
@@ -497,6 +614,8 @@ def verify(pid: int, expected: dict, counts: dict) -> None:
         name = root / target.relative_to("/")
         require(os.path.samefile(source, name))
         require(write or os.statvfs(name).f_flag & os.ST_RDONLY != 0)
+    if Path("/files") not in expected:
+        require(os.statvfs(root / "files").f_flag & os.ST_RDONLY != 0)
     require(not (root / "proc").exists())
     status = Path(f"/proc/{pid}/status").read_text().splitlines()
     values = dict(row.split(":", 1) for row in status if ":" in row)
@@ -553,10 +672,8 @@ def launch(plan: dict) -> int:
 def main() -> int:
     mode = sys.argv[1]
     if mode == "inspect":
-        paths, protected, startup = json.load(sys.stdin)
-        protected = list(map(Path, protected))
-        startup = list(map(Path, startup))
-        print(json.dumps([preview(path, protected, startup) for path in paths]))
+        paths, scope = json.load(sys.stdin)
+        print(json.dumps([preview(path, scope) for path in paths]))
         return 0
     if mode == "prepare":
         seal(json.loads(sys.stdin.buffer.readline()))

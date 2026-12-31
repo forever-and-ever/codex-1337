@@ -62,7 +62,8 @@ Only the release land can propose a Codex channel update.
 
 [Host](fork.md#desktop-access) has separate history and a private file view.
 After a fresh password challenge, `codex --host` starts with no desktop
-files shared. Approve requests in place or use `/access` to manage grants.
+files shared. [Approve desktop paths](fork.md#desktop-access) in place or use
+`/access` to manage grants. Approved paths appear under `/files`.
 Host can use ChatGPT and OpenRouter where enrolled. It never appears in
 the shared roster.
 

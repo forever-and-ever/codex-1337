@@ -341,7 +341,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### host-file-view
 
 - Telos: ask a model to work on selected desktop files without making the desktop its workspace.
-- Holds: Host authentication admits a controller, not an executor. A family shares one operator-edited table. The prompt and the dispatch registry start without personal files, even on resume or Full Access. Only a sealed view of the current table may act on files. A desktop job has no local tools unless the operator approves a fixed table for that job. It can neither request more files nor join a family.
+- Holds: Host authentication admits a controller, not an executor. A family shares one operator-edited table. The prompt and the dispatch registry start without personal files, even on resume or Full Access. Interactive requests must name exact desktop paths. Project only approved paths under `/files`, with no extra directory policy. Keep the active profile and unapproved mounts out of the view. Only a sealed view of the current table may act on files. A desktop job has no local tools unless the operator approves a fixed table for that job. It can neither request more files nor join a family.
 - Owners: `codex-rs/host-access`, `codex-rs/core/src/host_files.rs`, `codex-rs/core/src/tools/spec_plan/host.rs`, `codex-rs/tui/src/chatwidget/host_access.rs`.
 - Tripwire: `governed_host_wire_and_replay`, `only_a_live_family_decision_releases_a_command`, `host_files_decide_only_the_displayed_selection`, `desktop_jobs`, `codex-rs/host-access/test_mounts.py`.
 - Pressure: new prompt inputs, native tools and thread startup routes must not inherit the controller's filesystem.
@@ -567,7 +567,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### no-product-telemetry
 
 - Telos: authorization to run a model is not authorization to report how it was used.
-- Holds: no event queue, analytics transport, diff reducer or remote Git attribution policy. The compatibility client discards events even with legacy opt-ins. Inference omits implicit Git and installation data, tool inventory annotations and private call records.
+- Holds: no event queue, analytics transport, diff reducer, cost telemetry worker or remote Git attribution policy. The compatibility client discards events even with legacy opt-ins. Inference omits implicit Git and installation data, tool inventory annotations and private call records.
 - Owners: `codex-rs/analytics`, `codex-rs/core/src/client_common.rs`, `codex-rs/codex-api/src/common.rs`.
 - Tripwire: `python scripts/check_removed_capabilities.py --check`, `editing_a_git_workspace_never_reports_usage_or_queries_attribution`, `responses_keep_turn_identity_without_repository_or_installation_data`, `websocket_turns_omit_repository_and_client_telemetry`.
 - Pressure: upstream adds new event producers, model metadata and startup lookups independently. Check all three.

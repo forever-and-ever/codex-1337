@@ -27,6 +27,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
     let home = Arc::new(TempDir::new()?);
     let sample = TempDir::new()?;
     let unit = sample.path().join("example.service");
+    let shown = format!("/files{}", unit.display());
     fs::write(&unit, "[Service]\nExecStart=/usr/bin/false\n")?;
     fs::write(sample.path().join("other.service"), "NOT_SHARED")?;
     codex_host_access::attach(home.path(), &uuid::Uuid::new_v4().to_string(), None, false)?;
@@ -43,9 +44,10 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         let batch = mount_sse_sequence(&server, vec![
             sse(vec![ev_response_created("a"), ev_function_call("list", "list_access", "{}"), ev_completed("a")]),
             sse(vec![ev_response_created("b"), ev_assistant_message("reply", "ready"), ev_completed("b")]),
-            sse(vec![ev_response_created("files"), ev_function_call("ask", "request_file_access", &json!({"paths":[{"alias":"unit","read_only":true,"reason":"Diagnose service"}]}).to_string()), ev_completed("files")]),
-            sse(vec![ev_response_created("c"), ev_function_call("read", "read_file", &json!({"path":"/files/unit"}).to_string()), ev_completed("c")]),
-            sse(vec![ev_response_created("extra"), ev_function_call("extra", "request_file_access", &json!({"paths":[{"alias":"logs","reason":"Read service logs"}]}).to_string()), ev_completed("extra")]),
+            sse(vec![ev_response_created("absent"), ev_function_call("unknown", "request_file_access", r#"{"paths":[{"reason":"Find logs"}]}"#), ev_completed("absent")]),
+            sse(vec![ev_response_created("files"), ev_function_call("ask", "request_file_access", &json!({"paths":[{"path":unit,"read_only":true,"reason":"Diagnose service"}]}).to_string()), ev_completed("files")]),
+            sse(vec![ev_response_created("c"), ev_function_call("read", "read_file", &json!({"path":shown}).to_string()), ev_completed("c")]),
+            sse(vec![ev_response_created("extra"), ev_function_call("extra", "request_file_access", &json!({"paths":[{"path":"/example/missing.log","reason":"Read service logs"}]}).to_string()), ev_completed("extra")]),
             sse(vec![ev_response_created("d"), ev_assistant_message("summary", "The service exits unsuccessfully."), ev_completed("d")]),
             sse(vec![ev_response_created("e"), ev_completed("e")]),
             sse(vec![ev_response_created("refresh"), ev_assistant_message("digest","Summary of approved service."), ev_completed("refresh")]),
@@ -54,13 +56,13 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         fs::write(first.cwd.path().join("AGENTS.md"), marker)?;
         first.submit_turn("List access.").await?;
         let family = codex_host_access::family(&first.session_configured.thread_id.to_string())?;
-        assert_eq!(family.review()?.original().len(), 0);
+        assert!(family.review()?.rows().is_empty());
         let mut notices = codex_host_access::subscribe();
         let approve = async {
             tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
-            let mut grants = family.review()?;
+            let grants = family.review()?;
             assert_eq!(grants.rows().len(), 1);
-            grants.select("unit", &unit, false)?;
+            assert_eq!(grants.rows()[0].path(), unit);
             grants.apply("Read first.")?;
             tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
             family.review()?.decline("Only the unit.")
@@ -90,7 +92,13 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         wait_for_event(&resumed.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
         resumed.codex.shutdown_and_wait().await?;
         let requests = batch.requests();
-        assert_eq!(requests.len(), 8);
+        assert_eq!(requests.len(), 9);
+        assert!(
+            requests[3]
+                .function_call_output_text("unknown")
+                .context("missing path diagnostic")?
+                .contains("Ask in chat")
+        );
         for (i, request) in requests.iter().enumerate() {
             let body = request.body_json();
             let encoded = body.to_string();
@@ -99,11 +107,11 @@ async fn governed_host_wire_and_replay() -> Result<()> {
                 "NOT_SHARED",
                 home.path().to_str().context("home")?,
                 first.cwd.path().to_str().context("cwd")?,
-                sample.path().to_str().context("files")?,
+                "other.service",
             ] {
                 assert!(!encoded.contains(secret), "unexpected input {secret}");
             }
-            if i == 7 {
+            if i == 8 {
                 continue;
             }
             let tools = body["tools"].as_array().context("no tools")?;
@@ -111,7 +119,13 @@ async fn governed_host_wire_and_replay() -> Result<()> {
                 .iter()
                 .filter_map(|tool| tool["name"].as_str())
                 .collect::<Vec<_>>();
-            assert!(names.contains(&"request_file_access"), "{names:?}");
+            let spec = tools
+                .iter()
+                .find(|tool| tool["name"] == "request_file_access")
+                .context("no file request")?;
+            let item = &spec["parameters"]["properties"]["paths"]["items"];
+            assert_eq!(item["required"], json!(["path", "reason"]));
+            assert!(item["properties"].get("alias").is_none());
             assert!(names.contains(&"host_exec"));
             assert!(!names.iter().any(|&n| matches!(
                 n,
@@ -124,17 +138,17 @@ async fn governed_host_wire_and_replay() -> Result<()> {
                 .context("list response")?
                 .contains("[]")
         );
-        let reply = requests[3]
+        let reply = requests[4]
             .function_call_output_text("ask")
             .context("no reply")?;
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&reply)?,
             json!({
                 "decision":"approved", "note":"Read first.",
-                "granted":[{"path":"/files/unit","tree":false,"write":false}]
+                "granted":[{"path":shown,"tree":false,"write":false}]
             })
         );
-        let denied = requests[5]
+        let denied = requests[6]
             .function_call_output_text("extra")
             .context("no denial")?;
         assert_eq!(
@@ -143,7 +157,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
                 "decision":"denied", "note":"Only the unit.", "granted":[]
             })
         );
-        let diagnosis = requests[4]
+        let diagnosis = requests[5]
             .function_call_output_text("read")
             .context("file response")?;
         assert!(

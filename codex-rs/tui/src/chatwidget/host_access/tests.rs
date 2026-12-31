@@ -103,10 +103,13 @@ impl Screen {
     }
 }
 
-fn row(alias: &str, path: Option<&Path>, read_only: bool) -> Suggestion {
+fn mirror(path: &Path) -> String {
+    format!("/files{}", path.display())
+}
+
+fn row(path: &Path, read_only: bool) -> Suggestion {
     Suggestion {
-        alias: alias.into(),
-        path: path.map(|p| p.display().to_string()),
+        path: path.display().to_string(),
         read_only,
         reason: "Edit and test the approval screen.".into(),
     }
@@ -135,31 +138,27 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
         area: Rect::new(0, 0, 98, 26),
     };
 
-    let pending = family.request(vec![row("doc", Some(&docs), true)])?;
+    let pending = family.request(vec![row(&docs, true)])?;
     ui.open(family).await;
     ui.click("Approve 1");
     ui.wait("").await;
-    let doc = json!({"path":"/files/doc", "tree":false, "write":false});
+    let doc = json!({"path":mirror(&docs), "tree":false, "write":false});
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
         json!({"decision":"approved","granted":[doc]})
     );
 
-    let pending = family.request(vec![row("src", Some(&src), false)])?;
+    let pending = family.request(vec![row(&src, false)])?;
     ui.open(family).await;
     ui.key(Char('a'));
     ui.wait("").await;
-    let project = json!({"path":"/files/src", "tree":true, "write":true});
+    let project = json!({"path":mirror(&src), "tree":true, "write":true});
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
         json!({"decision":"approved","granted":[project]})
     );
 
-    let pending = family.request(vec![
-        row("src", Some(&src), false),
-        row("doc", Some(&docs), true),
-        row("config", Some(&config), true),
-    ])?;
+    let pending = family.request(vec![row(&src, false), row(&docs, true), row(&config, true)])?;
     let first = ui.open(family).await;
     assert!(first.contains("host-access/") && first.contains("Approve 3"));
     ui.click("[rw]");
@@ -182,25 +181,31 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
         serde_json::to_value(pending.answer().await?)?,
         json!({
             "decision":"approved", "note":"Read and adjust.",
-            "granted":[{"path":"/files/doc","tree":false,"write":true},
-                       {"path":"/files/config","tree":false,"write":false}]
+            "granted":[{"path":mirror(&docs),"tree":false,"write":true},
+                       {"path":mirror(&config),"tree":false,"write":false}]
         })
     );
     assert_eq!(family.handles()?.len(), 3);
 
-    let pending = family.request(vec![row("doc", Some(&docs), false)])?;
+    let pending = family.request(vec![row(&docs, false)])?;
     ui.open(family).await;
     ui.key(Char('a'));
     ui.wait("").await;
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
         json!({
-            "decision":"approved","granted":[{"path":"/files/doc","tree":false,"write":true}]
+            "decision":"approved","granted":[{"path":mirror(&docs),"tree":false,"write":true}]
         })
     );
-    let pending = family.request(vec![row("other", None, true)])?;
+    let absent = dir.path().join("absent.txt");
+    let pending = family.request(vec![row(&absent, true)])?;
     let choose = ui.open(family).await;
-    assert!(choose.contains("Choose file or folder") && choose.contains("Enter Choose"));
+    assert!(
+        choose.contains("absent.txt")
+            && choose.contains("Not found")
+            && choose.contains("Approve 1"),
+        "{choose}"
+    );
     ui.key(Char('a'));
     assert!(family.waiting());
     ui.key(Esc);
@@ -226,9 +231,9 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
 
     let path = dir.path().join("actual.txt");
     fs::write(&path, "stable")?;
-    let pending = family.request(vec![row("actual", None, true)])?;
+    let pending = family.request(vec![row(&absent, true)])?;
     ui.open(family).await;
-    ui.click("Choose file");
+    ui.click("absent.txt");
     ui.chat.bottom_pane.handle_paste(path.display().to_string());
     ui.key(Enter);
     ui.wait("Approve 1").await;
@@ -250,7 +255,8 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
         serde_json::to_value(pending.answer().await?)?,
         json!({
             "decision":"approved","note":"Check first.",
-            "granted":[{"path":"/files/actual","tree":false,"write":false}]
+            "substituted":[{"requested":absent,"granted":mirror(&path)}],
+            "granted":[{"path":mirror(&path),"tree":false,"write":false}]
         })
     );
 
@@ -260,16 +266,16 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     fs::write(&long, "long")?;
     let many = (0..16)
         .map(|n| {
-            row(
-                &format!("pick{n}"),
-                (n == 15).then_some(long.as_path()),
-                true,
-            )
+            if n == 15 {
+                row(&long, true)
+            } else {
+                row(&dir.path().join(format!("entry-{n}")), true)
+            }
         })
         .collect();
-    let pending = family.request(vec![row("changed", Some(&config), false)])?;
+    let pending = family.request(vec![row(&config, false)])?;
     ui.open(family).await;
-    assert!(ui.render().contains("Already shared"));
+    assert!(ui.render().contains("Currently [r]"));
     ui.key(Enter);
     ui.chat.handle_paste(long.display().to_string());
     ui.key(Enter);
@@ -279,14 +285,14 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
         json!({
-            "decision":"approved","substituted":["/files/changed"],
-            "granted":[{"path":"/files/changed","tree":false,"write":true}]
+            "decision":"approved","substituted":[{"requested":config,"granted":mirror(&long)}],
+            "granted":[{"path":mirror(&long),"tree":false,"write":true}]
         })
     );
     let pending = family.request(many)?;
     ui.area = Rect::new(0, 0, 44, 15);
     ui.open(family).await;
-    ui.pointer("Choose", MouseEventKind::ScrollDown);
+    ui.pointer("entry-0", MouseEventKind::ScrollDown);
     assert!(ui.render().contains("2/16"));
     ui.key(End);
     let last = ui.render();
@@ -295,7 +301,7 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
         "{last}"
     );
     ui.key(Char('?'));
-    ui.wait("/files/pick15").await;
+    ui.wait("File Access").await;
     ui.key(Esc);
     ui.key(Char('d'));
     assert_eq!(
@@ -306,8 +312,8 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     ui.area = Rect::new(0, 0, 98, 26);
     ui.open(family).await;
     ui.key(Char('+'));
-    ui.chat.handle_paste("picked".into());
-    ui.key(Enter);
+    let manual = ui.render();
+    assert!(manual.contains("Desktop path"));
     ui.chat.handle_paste(dir.path().display().to_string());
     fs::write(dir.path().join("second.txt"), "second")?;
     ui.key(Tab);
@@ -317,14 +323,15 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     }
     assert!(!ui.render().contains("actual.txt"));
     ui.key(Enter);
-    ui.wait("/files/picked").await;
+    let picked = ui.wait("A Apply").await;
+    assert!(picked.contains("second.txt"));
     ui.key(Char('a'));
     ui.wait("").await;
     assert!(
         family
             .handles()?
             .iter()
-            .any(|h| h.path == "/files/picked" && h.write)
+            .any(|h| h.path == mirror(&dir.path().join("second.txt")) && h.write)
     );
     ui.open(family).await;
     for _ in 0..6 {

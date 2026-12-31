@@ -37,11 +37,25 @@ async fn only_a_live_family_decision_releases_a_command() -> Result<()> {
     fs::write(tree.join("read"), "hello")?;
     let private = home.join("sibling");
     fs::write(&private, "private")?;
+    let file = format!("/files{}", private.display());
+    let project = format!("/files{}", tree.display());
+    let proposal = home.join("missing").display().to_string();
+    for invalid in ["", "a name", "/a/../b", "//example", "no\n"] {
+        assert!(
+            branch
+                .request(vec![Suggestion {
+                    path: invalid.into(),
+                    reason: "inspect build".into(),
+                    read_only: true,
+                }])
+                .is_err()
+        );
+        assert!(!parent.waiting());
+    }
     let ask = || {
         branch.request(vec![Suggestion {
-            alias: "project".into(),
             reason: "inspect build".into(),
-            path: None,
+            path: proposal.clone(),
             read_only: false,
         }])
     };
@@ -50,22 +64,41 @@ async fn only_a_live_family_decision_releases_a_command() -> Result<()> {
     symlink("read", tree.join("inside"))?;
     symlink(&private, tree.join("outside"))?;
     let mut setup = parent.review()?;
-    assert!(setup.select("secrets", &profile, true).is_err());
-    assert!(setup.select("link", &indirect, true).is_err());
-    assert!(setup.select("link", &indirect.join("read"), true).is_err());
-    setup.select("file", &private, false)?;
+    assert!(setup.select(0, &profile).is_err());
+    assert!(setup.select(0, &indirect).is_err());
+    assert!(setup.select(0, &indirect.join("read")).is_err());
+    setup.select(0, &private)?;
+    setup.toggle(0);
     setup.apply("")?;
+    // Earlier Host versions stored a private name, not a desktop path.
+    {
+        let mut db = desk.lock()?;
+        let grants = &mut db.ledger.tables.get_mut(&parent.id).expect("table").grants;
+        let entry = grants
+            .remove(private.to_str().expect("UTF-8 fixture"))
+            .expect("file");
+        grants.insert("old".into(), entry);
+        desk.publish(&db)?;
+    }
+    assert_eq!(parent.handles()?[0].path, "/files/old");
+    let mut manual = parent.review()?;
+    assert!(manual.rows()[0].named());
+    manual.select(0, &private)?;
+    assert_eq!(parent.handles()?[0].path, "/files/old");
+    manual.apply("")?;
+    assert_eq!(parent.handles()?[0].path, file);
     let stale = parent.review()?;
     let pending = ask()?;
     let mut review = parent.review()?;
     assert!(review.apply("").is_err());
-    review.select("project", &tree, true)?;
+    review.select(0, &tree)?;
     review.apply("Only the project.")?;
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
         serde_json::json!({
             "decision":"approved", "note":"Only the project.",
-            "granted":[{"path":"/files/project", "tree":true, "write":true}]
+            "substituted":[{"requested":proposal,"granted":project}],
+            "granted":[{"path":project, "tree":true, "write":true}]
         })
     );
     assert_eq!(branch.handles()?.len(), 2);
@@ -73,42 +106,47 @@ async fn only_a_live_family_decision_releases_a_command() -> Result<()> {
     assert_eq!(sibling.handles()?, [] as [super::Handle; 0]);
     let canceled = ask()?;
     let mut old = parent.review()?;
-    old.select("project", &tree, false)?;
+    old.select(0, &tree)?;
+    old.toggle(0);
     drop(canceled);
     assert!(old.apply("").is_err());
 
     let covered = branch.request(vec![Suggestion {
-        alias: "part".into(),
         reason: "Review just this file".into(),
-        path: Some(tree.join("read").display().to_string()),
+        path: tree.join("read").display().to_string(),
         read_only: true,
     }])?;
     let mut draft = parent.review()?;
     assert!(draft.apply("").is_err());
     draft.remove(0);
-    assert_eq!(draft.retained(), Some("project"));
+    assert_eq!(draft.retained(), Some(tree.as_path()));
     assert!(draft.apply("").is_err());
     draft.decline("")?;
     assert_eq!(
         serde_json::to_value(covered.answer().await?)?,
         serde_json::json!({"decision":"denied","granted":[]})
     );
-    let check = r"set -e
+    let check = format!(
+        r"set -e
 test ! -d /proc
 test ! -d /home
-test ! -e /files/sibling
-test ! -w /files/file
-test ! -e /files/project/outside
-cat /files/project/inside
-echo ok >/files/project/answer
-python3 -c 'import pathlib; print(pathlib.Path.cwd())'";
-    let outcome = branch.execute(check.into(), true).await?;
+test ! -e /files{}/private
+test ! -w '{file}'
+test ! -w /files{}
+test ! -e '{project}/outside'
+cat '{project}/inside'
+echo ok >'{project}/answer'
+python3 -c 'import pathlib; print(pathlib.Path.cwd())'",
+        home.display(),
+        home.display()
+    );
+    let outcome = branch.execute(check, true).await?;
     assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
     assert_eq!(outcome.output, "hello/work\n");
     assert_eq!(fs::read_to_string(tree.join("answer"))?, "ok\n");
     assert_eq!(
         parent
-            .execute("test ! -w /files/project".into(), false)
+            .execute(format!("test ! -w '{project}'"), false)
             .await?
             .exit_code,
         Some(0)
@@ -116,7 +154,7 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'";
     let saved = branch
         .run(
             super::Action::Save(super::Save {
-                path: "/files/project/answer".into(),
+                path: format!("{project}/answer"),
                 text: "revised\n".into(),
             }),
             true,
@@ -127,7 +165,7 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'";
     let denied = parent
         .run(
             super::Action::Save(super::Save {
-                path: "/files/file".into(),
+                path: file.clone(),
                 text: "blocked".into(),
             }),
             true,
@@ -136,12 +174,17 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'";
     assert_ne!(denied.exit_code, Some(0));
     assert_eq!(fs::read_to_string(&private)?, "private");
     let mut change = branch.review()?;
-    change.select("file", &private, true)?;
+    let pos = change
+        .rows()
+        .iter()
+        .position(|row| row.path() == private)
+        .expect("file grant");
+    change.toggle(pos);
     change.apply("")?;
     let saved = parent
         .run(
             super::Action::Save(super::Save {
-                path: "/files/file".into(),
+                path: file.clone(),
                 text: "direct".into(),
             }),
             true,

@@ -90,7 +90,7 @@ fn selection(home: &Path, read: &[String], write: &[String]) -> Result<Table> {
         .values()
         .map(|(p, _)| p.as_path())
         .collect::<Vec<_>>();
-    let bindings = launch::lookup(&Desk::root(home), &paths)?;
+    let bindings = launch::batch_lookup(&Desk::root(home), &paths)?;
     let mut table = Table::default();
     for ((alias, (_, write)), result) in entries.into_iter().zip(bindings) {
         let binding = result.map_err(|message| anyhow::anyhow!("{alias}: {message}"))?;

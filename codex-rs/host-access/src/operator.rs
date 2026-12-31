@@ -32,8 +32,7 @@ pub fn subscribe() -> broadcast::Receiver<()> {
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Suggestion {
-    pub alias: String,
-    pub path: Option<String>,
+    pub path: String,
     pub reason: String,
     #[serde(default)]
     pub read_only: bool,
@@ -65,6 +64,12 @@ pub(super) fn plain(s: &str, max: usize) -> bool {
         })
 }
 
+#[derive(Debug, Serialize)]
+pub struct Substitution {
+    requested: String,
+    granted: String,
+}
+
 /// This is the entire decision surface visible to the requester.
 #[derive(Debug, Serialize)]
 #[serde(tag = "decision", rename_all = "lowercase")]
@@ -74,7 +79,7 @@ pub enum Decision {
         note: Option<String>,
         granted: Vec<Handle>,
         #[serde(skip_serializing_if = "Vec::is_empty")]
-        substituted: Vec<String>,
+        substituted: Vec<Substitution>,
     },
     Denied {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,37 +143,51 @@ pub struct Draft {
 #[derive(Clone)]
 enum Source {
     Request(Suggestion),
-    Managed(String),
+    Existing(String),
+    Selected,
 }
 
-/// A hint is never a binding. Even an absolute path can fail inspection.
+#[derive(Clone)]
+struct Unavailable {
+    path: PathBuf,
+    message: String,
+}
+
 #[derive(Clone)]
 pub struct Row {
     source: Source,
-    target: Result<Binding, String>,
+    target: Result<Binding, Unavailable>,
     write: bool,
 }
 
 impl Row {
-    pub fn alias(&self) -> &str {
-        match &self.source {
-            Source::Request(row) => &row.alias,
-            Source::Managed(alias) => alias,
-        }
-    }
-
     pub fn suggestion(&self) -> Option<&Suggestion> {
         match &self.source {
             Source::Request(row) => Some(row),
-            Source::Managed(_) => None,
+            _ => None,
         }
     }
 
-    pub fn path(&self) -> Option<&Path> {
+    pub fn path(&self) -> &Path {
         match &self.target {
-            Ok(binding) => Some(&binding.path),
-            Err(_) => self.suggestion()?.path.as_deref().map(Path::new),
+            Ok(binding) => &binding.path,
+            Err(missing) => &missing.path,
         }
+    }
+
+    fn key(&self) -> Result<&str> {
+        match &self.source {
+            Source::Existing(key) => Ok(key),
+            _ => self.path().to_str().context("Unsupported file name."),
+        }
+    }
+
+    pub fn named(&self) -> bool {
+        matches!(&self.source, Source::Existing(key) if !key.starts_with('/'))
+    }
+
+    pub fn exclusion_count(&self) -> usize {
+        self.target.as_ref().map_or(0, |binding| binding.cuts.len())
     }
 
     pub fn tree(&self) -> bool {
@@ -183,10 +202,12 @@ impl Row {
         self.target.is_ok()
     }
 
-    fn substituted(&self) -> bool {
-        self.suggestion()
-            .and_then(|s| s.path.as_deref())
-            .is_some_and(|hint| self.path() != Some(desktop_path(hint).as_path()))
+    fn substitution(&self, handle: &Handle) -> Option<Substitution> {
+        let asked = self.suggestion()?;
+        (desktop_path(&asked.path) != self.path()).then(|| Substitution {
+            requested: asked.path.clone(),
+            granted: handle.path.clone(),
+        })
     }
 }
 
@@ -198,12 +219,19 @@ impl Family {
             "Request 1–16 files or directories."
         );
         for (i, row) in rows.iter().enumerate() {
+            let path = desktop_path(&row.path);
             ensure!(
-                alias_ok(&row.alias)
-                    && !rows[..i].iter().any(|prior| prior.alias == row.alias)
+                path.is_absolute()
+                    && !row.path.starts_with("//")
+                    && !path
+                        .components()
+                        .any(|part| part == std::path::Component::ParentDir)
+                    && plain(&row.path, 4096)
                     && plain(&row.reason, 512)
-                    && row.path.as_deref().is_none_or(|s| plain(s, 4096)),
-                "Use distinct simple aliases, plain paths and a short reason per item."
+                    && !rows[..i]
+                        .iter()
+                        .any(|prior| desktop_path(&prior.path) == path),
+                "Give distinct absolute desktop paths and a short reason for each."
             );
         }
         let (sender, reply) = oneshot::channel();
@@ -241,32 +269,26 @@ impl Family {
             .get(&self.id)
             .map(|p| (p.id, p.rows.clone()));
         let (request, rows) = if let Some((id, suggestions)) = pending {
-            let paths: Vec<_> = suggestions
-                .iter()
-                .filter_map(|s| s.path.as_deref().map(desktop_path))
-                .collect();
-            let paths: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
-            let mut targets = launch::lookup(&self.desk.root, &paths)?.into_iter();
-            let mut rows = Vec::with_capacity(suggestions.len());
-            for suggestion in suggestions {
-                let target = if suggestion.path.is_some() {
-                    targets.next().context("Incomplete file inspection")?
-                } else {
-                    Err("Choose a file or folder.".into())
-                };
-                rows.push(Row {
-                    target,
+            let paths: Vec<_> = suggestions.iter().map(|s| desktop_path(&s.path)).collect();
+            let lookup: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
+            let targets = launch::lookup(&self.desk.root, &lookup)?;
+            let rows = suggestions
+                .into_iter()
+                .zip(paths)
+                .zip(targets)
+                .map(|((suggestion, path), result)| Row {
+                    target: result.map_err(|message| Unavailable { path, message }),
                     write: !suggestion.read_only,
                     source: Source::Request(suggestion),
-                });
-            }
+                })
+                .collect();
             (Some(id), rows)
         } else {
             let rows = initial
                 .grants
                 .iter()
                 .map(|(name, grant)| Row {
-                    source: Source::Managed(name.clone()),
+                    source: Source::Existing(name.clone()),
                     target: Ok(grant.binding.clone()),
                     write: grant.write,
                 })
@@ -316,15 +338,21 @@ impl Draft {
         &self.rows
     }
 
-    pub fn original(&self) -> &BTreeMap<String, Grant> {
+    fn original(&self) -> &BTreeMap<String, Grant> {
         &self.initial.grants
+    }
+
+    pub fn existing(&self, row: &Row) -> Option<&Grant> {
+        self.original()
+            .values()
+            .find(|old| old.path() == row.path())
     }
 
     pub fn exclusions(&self, row: &Row) -> Result<Vec<PathBuf>> {
         let binding = row
             .target
             .as_ref()
-            .map_err(|e| anyhow::Error::msg(e.clone()))?;
+            .map_err(|e| anyhow::Error::msg(e.message.clone()))?;
         launch::current_cuts(self.family, binding)
     }
 
@@ -346,98 +374,86 @@ impl Draft {
         Some(index)
     }
 
-    pub fn retained(&self) -> Option<&str> {
+    pub fn retained(&self) -> Option<&Path> {
         if !self.requesting() {
             return None;
         }
-        self.removed().find_map(|row| {
+        self.removed.iter().find_map(|(_, row)| {
             self.original()
-                .iter()
-                .find(|(name, grant)| {
-                    *name == row.alias()
-                        || row.path().is_some_and(|path| grant.binding.covers(path))
-                })
-                .map(|(alias, _)| alias.as_str())
+                .values()
+                .find(|grant| grant.binding.covers(row.path()))
+                .map(Grant::path)
         })
     }
 
-    fn removed(&self) -> impl Iterator<Item = &Row> {
-        self.removed.iter().map(|(_, row)| row)
-    }
-
-    pub fn check_new_alias(&self, alias: &str) -> Result<()> {
-        ensure!(
-            alias_ok(alias),
-            "Use 1–48 letters, digits, dots, underscores or hyphens. No leading dot."
-        );
-        ensure!(!self.requesting(), "Not a requested handle.");
-        ensure!(self.rows.len() < 64, "At most 64 paths per family.");
-        ensure!(
-            !self.removed().any(|r| r.alias() == alias),
-            "Undo removal to edit this handle."
-        );
-        ensure!(
-            !self.rows.iter().any(|r| r.alias() == alias),
-            "Choose an unused alias."
-        );
-        Ok(())
-    }
-
-    pub fn select(&mut self, alias: &str, path: &Path, write: bool) -> Result<()> {
+    /// Replace by row, not by path: a correction never mutates a different grant.
+    pub fn select(&mut self, index: usize, path: &Path) -> Result<()> {
         ensure!(
             path.to_str().is_some_and(|s| plain(s, 4096)),
             "Unsupported file name."
         );
-        let target = Ok(launch::inspect(&self.family.desk.root, path)?);
-        if let Some(row) = self.rows.iter_mut().find(|r| r.alias() == alias) {
-            row.target = target;
-            row.write = write;
+        let binding = launch::inspect(&self.family.desk.root, path)?;
+        if let Some(row) = self.rows.get_mut(index) {
+            if self.request.is_none() {
+                row.source = Source::Selected;
+            }
+            row.target = Ok(binding);
         } else {
-            self.check_new_alias(alias)?;
+            ensure!(
+                !self.requesting() && index == self.rows.len(),
+                "No such row."
+            );
+            ensure!(index < 64, "At most 64 paths per family.");
             self.rows.push(Row {
-                source: Source::Managed(alias.to_owned()),
-                target,
-                write,
+                source: Source::Selected,
+                write: !binding.read_only,
+                target: Ok(binding),
             });
         }
         Ok(())
     }
 
-    /// The same explanation disables the row in the editor and rejects
-    /// the transaction. A request cannot retarget another family handle.
-    pub fn issue(&self, row: &Row) -> Option<String> {
+    /// Preview and commit use the same check. Dropping or substituting a
+    /// requested path cannot remove an existing grant.
+    pub fn issue(&self, index: usize) -> Option<String> {
+        let row = self.rows.get(index)?;
         let binding = match &row.target {
             Ok(binding) => binding,
-            Err(error) => return Some(error.clone()),
+            Err(error) => return Some(error.message.clone()),
         };
         if row.write && binding.read_only {
-            return Some("Read-only location. Press Space to switch to [r].".into());
+            return Some("Read-only. Press Space for [r].".into());
         }
         let overlaps = |b: &Binding| b.covers(&binding.path) || binding.covers(&b.path);
         if self.requesting() {
-            for (alias, old) in self.original() {
-                if alias == row.alias() {
+            for old in self.original().values() {
+                if old.path() == row.path() {
                     if &old.binding != binding {
-                        return Some(format!(
-                            "/files/{alias} is bound to another object. Use /access to replace it."
-                        ));
+                        return Some("File changed. Select it again in /access.".into());
                     }
                 } else if old.binding.covers(&binding.path) {
                     let mode = if old.write { "rw" } else { "r" };
                     return Some(format!(
-                        "Already shared via /files/{alias} [{mode}]. Remove this row or deny."
+                        "Already shared via {} [{mode}].",
+                        old.path().display()
                     ));
                 } else if binding.covers(old.path()) {
                     return Some(format!(
-                        "Overlaps /files/{alias}. Edit existing access separately."
+                        "Overlaps {}. Edit existing access in /access.",
+                        old.path().display()
                     ));
                 }
             }
         }
         self.rows
             .iter()
-            .find(|other| other.alias() != row.alias() && other.target.as_ref().is_ok_and(overlaps))
-            .map(|other| format!("Overlaps /files/{}. Keep one of these rows.", other.alias()))
+            .enumerate()
+            .find(|(i, other)| *i != index && other.target.as_ref().is_ok_and(overlaps))
+            .map(|(_, other)| format!("Overlaps {}. Keep one row.", other.path().display()))
+    }
+
+    pub fn first_issue(&self) -> Option<usize> {
+        (0..self.rows.len()).find(|&index| self.issue(index).is_some())
     }
 
     pub fn apply(&self, note: &str) -> Result<()> {
@@ -447,14 +463,23 @@ impl Draft {
         } else {
             Table::default()
         };
-        for row in &self.rows {
-            if let Some(error) = self.issue(row) {
-                anyhow::bail!("{}: {error}", row.alias());
+        let mut keys = Vec::with_capacity(self.rows.len());
+        for (index, row) in self.rows.iter().enumerate() {
+            if let Some(error) = self.issue(index) {
+                anyhow::bail!("{}: {error}", row.path().display());
             }
+            if self.requesting() {
+                proposed.grants.retain(|_, old| old.path() != row.path());
+            }
+            let key = row.key()?;
+            keys.push(key);
             proposed.grants.insert(
-                row.alias().to_owned(),
+                key.to_owned(),
                 Grant {
-                    binding: row.target.clone().map_err(anyhow::Error::msg)?,
+                    binding: row
+                        .target
+                        .clone()
+                        .map_err(|error| anyhow::Error::msg(error.message))?,
                     write: row.write,
                 },
             );
@@ -469,7 +494,7 @@ impl Draft {
                 .any(|(name, grant)| self.original().get(name) != Some(grant))
         {
             launch::validate_batch(self.family, &proposed, |name| {
-                self.requesting() && self.rows.iter().any(|r| r.alias() == name)
+                self.requesting() && keys.contains(&name)
                     || self.original().get(name) != proposed.grants.get(name)
             })?;
         }
@@ -488,13 +513,9 @@ impl Draft {
         )
         .context("File access changed. Reopen /access.")?;
         let count = proposed.grants.len();
-        let granted = self
-            .rows
-            .iter()
-            .map(|row| {
-                let alias = row.alias();
-                proposed.grants[alias].handle(alias)
-            })
+        let granted: Vec<_> = keys
+            .into_iter()
+            .map(|key| proposed.grants[key].handle(key))
             .collect();
         doc.ledger.tables.insert(self.family.id, proposed);
         self.family.desk.publish(&doc)?;
@@ -506,13 +527,13 @@ impl Draft {
         if let Some(p) = pending.remove(&self.family.id) {
             let _ = p.sender.send(Decision::Approved {
                 note: message(note),
-                granted,
                 substituted: self
                     .rows
                     .iter()
-                    .filter(|r| r.substituted())
-                    .map(|r| format!("/files/{}", r.alias()))
+                    .zip(&granted)
+                    .filter_map(|(row, handle)| row.substitution(handle))
                     .collect(),
+                granted,
             });
         }
         Ok(())
