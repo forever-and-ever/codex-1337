@@ -124,6 +124,20 @@ fn a_saved_login_and_an_allowed_destination_do_not_authorize_their_cross_product
         assert!(send(&controller, inference(url, token)).is_err());
     }
     let search = "https://chatgpt.com/backend-api/codex/alpha/search";
+    // The same rotating Host publication can include both services. A
+    // desktop job sees only its ChatGPT grant, including after rotation.
+    let job = super::Authority::HostBatch(directory.path().to_owned());
+    let snapshot = job.read().unwrap();
+    for url in [chat, search] {
+        assert!(send(&snapshot, inference(url, "first")).is_ok());
+    }
+    assert!(send(&snapshot, inference(router, "second")).is_err());
+    assert!(host(json!([relay])).is_ok());
+    assert!(job.read().is_err());
+    assert!(host(json!([direct, relay, subscription])).is_err());
+    assert!(job.read().is_err());
+    assert!(host(json!([direct])).is_ok());
+    assert!(job.read().is_ok());
     let mut query = inference(search, "first");
     *query.body_mut() = Some(r#"{"input":"fixture"}"#.into());
     for policy in [

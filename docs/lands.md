@@ -66,6 +66,22 @@ files shared. Approve requests in place or use `/access` to manage grants.
 Host can use ChatGPT and OpenRouter where enrolled. It never appears in
 the shared roster.
 
+For a one-shot desktop job, use `codex exec run`. It uses Host's ChatGPT
+login without opening a chat or choosing a land. Text and
+[public search](fork.md#provider-data) jobs need no password. Both can
+spend quota. Neither has local tools.
+
+~~~sh
+codex exec run 'Summarize this log' < build.log
+codex exec run --web-search-only --output-schema schema.json --json -o verdict.json - < review.txt
+codex exec run --read src=./src --write out=./reports 'Write /files/out/summary.md'
+~~~
+
+For files, choose up to 16 disjoint roots. Approve the paths and modes
+together each run. The job gets only those handles and disposable
+scratch, with the same offline commands and mount exclusions as interactive
+Host. It cannot ask for more or combine files with search.
+
 Use `codex-land-move NAME LAND` on the desktop for a named, unloaded
 legacy chat. Substitute the full ID for an ambiguous name. Use
 `--cd /absolute/land/project` to choose another destination folder.

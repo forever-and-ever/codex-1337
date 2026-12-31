@@ -991,6 +991,10 @@ async fn dispatch_cli(
     arg0_paths: Arg0DispatchPaths,
     remote_control_disabled: bool,
 ) -> anyhow::Result<Option<impl Future<Output = anyhow::Result<()>>>> {
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--host-batch")) {
+        Box::pin(host_session::batch(arg0_paths)).await?;
+        return Ok(None);
+    }
     let mut cli = config_override_args::try_parse_from(std::env::args_os())
         .unwrap_or_else(|error| error.exit());
     let server_validation = if let Some(Subcommand::AppServer(server)) = &cli.subcommand {

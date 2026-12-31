@@ -37,6 +37,7 @@ codex-feedback = { workspace = true }
 codex-flight-recorder = { workspace = true }
 codex-git-utils = { workspace = true }
 codex-history = { workspace = true }
+codex-host-access = { workspace = true }
 codex-login = { workspace = true }
 codex-model-provider-info = { workspace = true }
 codex-otel = { workspace = true }

@@ -12,6 +12,19 @@ fn manifest_selects_channel_revision_and_reload_target() {
     let executable = host.join("bin/codex");
     assert_eq!(Distribution::pinned_revision(&executable), Some(23));
     assert!(Distribution::of(&executable).unwrap().is_none());
+    assert_eq!(
+        Channel::desktop(&executable).unwrap(),
+        Some(Channel::Production)
+    );
+    std::fs::write(
+        host.join(MANIFEST_FILENAME),
+        "channel=staging\ntui_revision=23\n",
+    )
+    .unwrap();
+    assert_eq!(
+        Channel::desktop(&executable).unwrap(),
+        Some(Channel::Staging)
+    );
 
     let mut read = Vec::new();
     for (distributions, manifest) in [

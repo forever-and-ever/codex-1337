@@ -25,6 +25,7 @@ static INSTALLATION: OnceLock<Authority> = OnceLock::new();
 
 enum Authority {
     Fixed(Installation),
+    HostBatch(std::path::PathBuf),
     Published {
         directory: std::path::PathBuf,
         ceiling: Envelope,
@@ -35,6 +36,17 @@ impl Authority {
     fn read(&self) -> Result<std::borrow::Cow<'_, Installation>, NetworkPolicyDenied> {
         match self {
             Self::Fixed(policy) => Ok(std::borrow::Cow::Borrowed(policy)),
+            Self::HostBatch(directory) => {
+                let mut policy = Installation::read(directory, Scope::HOST.envelope())?;
+                if let Installation::Connected(index) = &mut policy {
+                    index
+                        .retain(|_, grant| matches!(grant, enrollment::Enrollment::Chatgpt { .. }));
+                }
+                if !policy.envelope().admits(Channel::ChatgptResponses) {
+                    return Err(NetworkPolicyDenied::Unavailable);
+                }
+                Ok(std::borrow::Cow::Owned(policy))
+            }
             Self::Published { directory, ceiling } => {
                 let policy = Installation::read(directory, *ceiling)?;
                 Ok(std::borrow::Cow::Owned(policy))
@@ -88,10 +100,15 @@ pub fn install_host(directory: std::path::PathBuf) -> Result<(), NetworkPolicyDe
     .install()
 }
 
+/// Check the entire Host publication on every read, then retain only the direct subscription.
+pub fn install_host_batch(directory: std::path::PathBuf) -> Result<(), NetworkPolicyDenied> {
+    Authority::HostBatch(directory).install()
+}
+
 /// A controlled process never falls back to writable desktop credentials.
 pub fn grant_directory() -> Option<&'static std::path::Path> {
     match INSTALLATION.get()? {
-        Authority::Published { directory, .. } => Some(directory),
+        Authority::Published { directory, .. } | Authority::HostBatch(directory) => Some(directory),
         Authority::Fixed(_) => None,
     }
 }
@@ -223,7 +240,7 @@ impl Binding {
         // A socket can outlive a login. Check the same grant again on every
         // frame; another live grant for this service cannot stand in for it.
         let current = match INSTALLATION.get() {
-            Some(authority @ Authority::Published { .. }) => {
+            Some(authority @ (Authority::Published { .. } | Authority::HostBatch(_))) => {
                 authority.read()?.contains(self.enrollment.as_ref())
             }
             _ => true,

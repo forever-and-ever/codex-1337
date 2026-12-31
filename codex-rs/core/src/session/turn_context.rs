@@ -1644,6 +1644,7 @@ impl Session {
         }
 
         if !tc.code_mode_available
+            && !crate::host_files::active()
             && matches!(
                 crate::tools::requested_tool_mode(tc, tc.model_info()),
                 codex_protocol::openai_models::ToolMode::CodeMode

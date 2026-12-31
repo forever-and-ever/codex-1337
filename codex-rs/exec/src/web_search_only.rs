@@ -15,6 +15,9 @@ pub(super) fn prepare(mut cli: Cli) -> anyhow::Result<Cli> {
         return Ok(cli);
     };
     if !args.web_search_only {
+        if codex_host_access::batch().is_some() {
+            isolate(&mut cli);
+        }
         return Ok(cli);
     }
     anyhow::ensure!(
@@ -39,14 +42,21 @@ pub(super) fn prepare(mut cli: Cli) -> anyhow::Result<Cli> {
         "--web-search-only accepts text input only"
     );
 
+    isolate(&mut cli);
+    cli.shared.sandbox_mode = Some(SandboxModeCliArg::ReadOnly);
+    cli.config_overrides.raw_overrides.extend([
+        "web_search=\"live\"".to_owned(),
+        "features.standalone_web_search=true".to_owned(),
+    ]);
+    Ok(cli)
+}
+
+fn isolate(cli: &mut Cli) {
     cli.ephemeral = true;
     cli.ignore_user_config = true;
     cli.ignore_rules = true;
-    cli.shared.sandbox_mode = Some(SandboxModeCliArg::ReadOnly);
     cli.config_overrides.raw_overrides.extend(
         [
-            "web_search=\"live\"",
-            "features.standalone_web_search=true",
             "features.hooks=false",
             "features.plugins=false",
             "features.apps=false",
@@ -56,11 +66,17 @@ pub(super) fn prepare(mut cli: Cli) -> anyhow::Result<Cli> {
         ]
         .map(str::to_owned),
     );
-    Ok(cli)
 }
 
 pub(super) fn ceiling(command: &ExecCommand) -> Option<ToolPolicyCeiling> {
-    requested(command).then_some(ToolPolicyCeiling::WebSearchOnly)
+    if matches!(
+        codex_host_access::batch(),
+        Some(codex_host_access::Batch::Text)
+    ) {
+        Some(ToolPolicyCeiling::NoTools)
+    } else {
+        requested(command).then_some(ToolPolicyCeiling::WebSearchOnly)
+    }
 }
 
 pub(super) fn confirmed(
@@ -69,7 +85,7 @@ pub(super) fn confirmed(
 ) -> Result<ThreadStartResponse, String> {
     if requested.is_some_and(|limit| !limit.confirmed_by(response.tool_policy)) {
         return Err(
-            "The server did not confirm web-search-only execution. No prompt was sent.".into(),
+            "The server did not confirm the requested tool policy. No prompt was sent.".into(),
         );
     }
     Ok(response)

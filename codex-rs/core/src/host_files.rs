@@ -39,11 +39,17 @@ pub(crate) fn configured(mut config: Config) -> Config {
         config.include_skill_instructions = false;
         config.base_instructions = None;
         config.base_instructions_provenance = None;
-        config.developer_instructions = Some(
-            "Host: use /work for private family scratch and /files/<alias> for shared files. \
-             Request the paths you need together, by purpose if unknown. Only the user can change access. \
-             Commands have no desktop, network or service manager.".into(),
-        );
+        config.developer_instructions = match codex_host_access::batch() {
+            Some(codex_host_access::Batch::Text | codex_host_access::Batch::Search) => None,
+            Some(codex_host_access::Batch::Files(_)) => Some(
+                "Use list_access for the fixed /files/<alias> grants. /work is disposable. Commands run offline.".into(),
+            ),
+            None => Some(
+                "Host: use /work for private family scratch and /files/<alias> for shared files. \
+                 Request the paths you need together, by purpose if unknown. Only the user can change access. \
+                 Commands have no desktop, network or service manager.".into(),
+            ),
+        };
         config.compact_prompt = None;
         config.project_doc_max_bytes = 0;
         config.notify = None;

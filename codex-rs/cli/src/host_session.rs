@@ -1,12 +1,18 @@
 //! A dedicated user service owns the TUI, its in-process server and its last descendant.
 use std::io::IsTerminal;
 use std::ops::ControlFlow;
+use std::os::unix::fs::MetadataExt;
 use std::process::Command;
+
+use clap::Parser;
+use codex_install_context::Channel;
 
 use crate::InteractiveRemoteOptions;
 use crate::MultitoolCli;
 use crate::Subcommand;
 use crate::TuiCli;
+
+const GRANTS: &str = "/run/codex-land-grants/host/current";
 
 pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
     if !cli.host {
@@ -19,7 +25,7 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
         _ => anyhow::bail!("Use codex --host or codex --host resume [SESSION_ID]."),
     }
     anyhow::ensure!(
-        codex_install_context::Channel::current() == codex_install_context::Channel::Production
+        Channel::desktop(&std::env::current_exe()?)? != Some(Channel::Staging)
             && std::io::stdin().is_terminal()
             && std::io::stdout().is_terminal()
             && std::io::stderr().is_terminal()
@@ -74,10 +80,8 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
         anyhow::ensure!(status.success(), "HOST session ended with {status}");
         return Ok(ControlFlow::Break(()));
     }
-    codex_http_client::disclosure::install_host(std::path::PathBuf::from(
-        "/run/codex-land-grants/host/current",
-    ))
-    .map_err(|_| anyhow::anyhow!("Host requires a current ChatGPT or OpenRouter grant."))?;
+    codex_http_client::disclosure::install_host(GRANTS.into())
+        .map_err(|_| anyhow::anyhow!("Host requires a current ChatGPT or OpenRouter grant."))?;
     let hint = match &cli.subcommand {
         Some(Subcommand::Resume(resume)) => resume.config_overrides.cwd.as_deref(),
         _ => None,
@@ -89,6 +93,29 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
         resume.config_overrides.cwd = Some("/".into());
     }
     Ok(ControlFlow::Continue(()))
+}
+
+pub(super) async fn batch(paths: codex_arg0::Arg0DispatchPaths) -> anyhow::Result<()> {
+    let job = codex_exec::HostBatch::parse_from(std::env::args_os().skip(1));
+    anyhow::ensure!(
+        Channel::desktop(&std::env::current_exe()?)? == Some(Channel::Production),
+        "Host batch requires the production desktop installation."
+    );
+    let home = codex_core::config::find_codex_home()?;
+    let metadata = std::fs::symlink_metadata(&home)?;
+    let runtime = std::path::Path::new("/run/user").join(metadata.uid().to_string());
+    anyhow::ensure!(
+        home.as_path().parent() == Some(runtime.as_path())
+            && home
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"codex-batch-"))
+            && metadata.is_dir()
+            && metadata.mode() & 0o777 == 0o700,
+        "Use the desktop launcher: codex exec run."
+    );
+    codex_http_client::disclosure::install_host_batch(GRANTS.into())
+        .map_err(|_| anyhow::anyhow!("Host batch requires an enrolled ChatGPT login."))?;
+    Box::pin(codex_exec::run_main(job.prepare()?, paths)).await
 }
 
 fn check(cli: &TuiCli, remote: &InteractiveRemoteOptions) -> anyhow::Result<()> {

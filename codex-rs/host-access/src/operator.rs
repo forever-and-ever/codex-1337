@@ -49,7 +49,7 @@ pub fn desktop_path(text: &str) -> PathBuf {
     path.to_path_buf()
 }
 
-fn alias_ok(name: &str) -> bool {
+pub(super) fn alias_ok(name: &str) -> bool {
     (1..=48).contains(&name.len())
         && !name.starts_with('.')
         && name
@@ -57,7 +57,7 @@ fn alias_ok(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.'))
 }
 
-fn plain(s: &str, max: usize) -> bool {
+pub(super) fn plain(s: &str, max: usize) -> bool {
     !s.trim().is_empty()
         && s.len() <= max
         && !s.chars().any(|c| {
@@ -192,6 +192,7 @@ impl Row {
 
 impl Family {
     pub fn request(self, rows: Vec<Suggestion>) -> Result<Request> {
+        ensure!(self.desk.batch.is_none(), "Batch grants are fixed.");
         ensure!(
             (1..=16).contains(&rows.len()),
             "Request 1–16 files or directories."
@@ -283,7 +284,7 @@ impl Family {
 }
 
 impl Binding {
-    fn covers(&self, path: &Path) -> bool {
+    pub(super) fn covers(&self, path: &Path) -> bool {
         path.starts_with(&self.path)
             && !self
                 .cuts

@@ -1936,7 +1936,11 @@ impl ThreadRequestProcessor {
         let mut thread_extension_init = codex_extension_api::ExtensionDataInit::new();
         thread_extension_init.insert(permission_origin);
         if let Some(tool_policy) = tool_policy {
-            thread_extension_init.insert(tool_policy);
+            thread_start::install_tool_policy(
+                &listener_task_context,
+                &mut thread_extension_init,
+                tool_policy,
+            );
         }
         if explicit_instructions.is_some() {
             thread_extension_init.insert(ToolPolicy {

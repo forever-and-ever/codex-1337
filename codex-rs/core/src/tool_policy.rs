@@ -90,6 +90,18 @@ pub(crate) fn capture(
     } else {
         ceiling
     };
+    if let Some(batch) = codex_host_access::batch() {
+        let required = match batch {
+            codex_host_access::Batch::Text => Some(ToolPolicyCeiling::NoTools),
+            codex_host_access::Batch::Search => Some(ToolPolicyCeiling::WebSearchOnly),
+            codex_host_access::Batch::Files(_) => None,
+        };
+        if effective != required {
+            return Err(CodexErr::InvalidRequest(
+                "Host batch tool policy mismatch.".into(),
+            ));
+        }
+    }
     Ok((policy, effective))
 }
 
@@ -110,23 +122,35 @@ pub(crate) fn hosted_router(
         return Ok(None);
     }
     let name = ToolName::namespaced("web", "run");
-    let unavailable = || {
-        CodexErr::InvalidRequest(
-            "Web-only review requires live native web search. Check the provider and tool policy."
-                .into(),
+    let unavailable =
+        |why: &str| CodexErr::InvalidRequest(format!("Web-only review unavailable: {why}."));
+    let host = crate::host_files::active();
+    if host
+        && !matches!(
+            codex_host_access::batch(),
+            Some(codex_host_access::Batch::Search)
         )
-    };
-    if !policy.allows(&name) || !policy.allows(&ToolName::plain(PUBLIC_SEARCH)) || !live() {
-        return Err(unavailable());
+    {
+        return Err(unavailable("this Host job does not allow search"));
+    }
+    if !policy.allows(&name) || !policy.allows(&ToolName::plain(PUBLIC_SEARCH)) {
+        return Err(unavailable("tool policy excludes search"));
+    }
+    if !live() {
+        return Err(unavailable("live search is disabled for this model"));
     }
     let mut searches = executors.filter(|executor| executor.tool_name() == name);
-    let search = Arc::new(PublicSearch(searches.next().ok_or_else(unavailable)?));
+    let native = searches
+        .next()
+        .ok_or_else(|| unavailable("no native search provider"))?;
+    let search = Arc::new(PublicSearch(native));
     let spec = search.spec();
     let mut registry = ToolRegistry::with_tool_policy(Arc::clone(policy));
+    registry.host_only = host;
     if searches.next().is_some()
         || !registry.register_external(Arc::new(ExtensionToolAdapter::new(search)))
     {
-        return Err(unavailable());
+        return Err(unavailable("ambiguous search registration"));
     }
     Ok(Some(direct_router(registry, vec![spec])))
 }

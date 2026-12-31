@@ -2728,6 +2728,7 @@ dependencies = [
  "codex-flight-recorder",
  "codex-git-utils",
  "codex-history",
+ "codex-host-access",
  "codex-login",
  "codex-model-provider-info",
  "codex-otel",

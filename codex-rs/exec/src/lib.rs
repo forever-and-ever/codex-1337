@@ -14,6 +14,7 @@ mod event_processor;
 mod event_processor_with_human_output;
 pub(crate) mod event_processor_with_jsonl_output;
 pub(crate) mod exec_events;
+mod host_batch;
 mod launch_flags;
 mod mcp_log_filter;
 mod web_search_only;
@@ -22,6 +23,7 @@ pub use cli::Cli;
 pub use cli::Command;
 pub use cli::ReviewArgs;
 pub use conversation_options::ConversationOptions;
+pub use host_batch::HostBatch;
 use codex_app_server_client::AppServerClient;
 use codex_app_server_client::AppServerEvent;
 use codex_app_server_client::DEFAULT_IN_PROCESS_CHANNEL_CAPACITY;
@@ -404,7 +406,8 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
         user_config_profile: config_profile_v2,
         ignore_user_config,
         ignore_user_and_project_exec_policy_rules: ignore_rules,
-        ignore_project_config: web_search_only::requested(&command),
+        ignore_project_config: web_search_only::requested(&command)
+            || codex_host_access::batch().is_some(),
         ..Default::default()
     };
     let embedded_network_policy =
@@ -682,7 +685,7 @@ pub async fn run_main(mut cli: Cli, arg0_paths: Arg0DispatchPaths) -> anyhow::Re
         environment_manager: std::sync::Arc::new(environment_manager),
         config_warnings,
         session_source: SessionSource::Exec,
-        enable_codex_api_key_env: true,
+        enable_codex_api_key_env: codex_host_access::batch().is_none(),
         client_name: "codex_exec".to_string(),
         client_version: env!("CARGO_PKG_VERSION").to_string(),
         experimental_api: true,

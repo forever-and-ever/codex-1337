@@ -16,6 +16,24 @@ use std::future::Future;
 use tracing::Instrument;
 use tracing::Span;
 
+/// TELOS(startup-tool-ceiling): an isolated thread has no inherited
+/// extensions. Supply the native search executor, not the server registry.
+pub(super) fn install_tool_policy(
+    context: &ListenerTaskContext,
+    init: &mut codex_extension_api::ExtensionDataInit,
+    policy: codex_app_server_protocol::ToolPolicyCeiling,
+) {
+    init.insert(policy);
+    if policy == codex_app_server_protocol::ToolPolicyCeiling::WebSearchOnly {
+        let mut builder = codex_extension_api::ExtensionRegistryBuilder::new();
+        codex_web_search_extension::install(&mut builder, context.thread_manager.auth_manager());
+        init.insert(codex_extension_api::SessionIsolation::Isolated);
+        init.insert(codex_extension_api::IsolatedSessionExtensions(
+            std::sync::Arc::new(builder.build()),
+        ));
+    }
+}
+
 pub(super) trait ThreadStartOrigin: Send + Sync + 'static {
     type RuntimePin: Send + 'static;
 

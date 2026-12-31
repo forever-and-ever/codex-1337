@@ -18,14 +18,34 @@ desktop TUI retains its own display. This assumes local Unix X, trusted
 installation and same-user cooperation: it prevents accidental capture,
 not deliberate subversion via shared files, network or other services.
 
-The private Host launcher requires a direct interactive request and fresh
+The interactive Host launcher requires a direct request and fresh
 operator authentication. It must identify itself throughout. Authentication
 authorizes the controller, not ambient desktop access by a model. An
 approved external command is a separate decision with its own result.
 
+### Host batch
+
+One desktop run owns one ephemeral ChatGPT thread. It cannot resume,
+fork, join an interactive family or change grants. The caller supplies
+text and optionally a schema, and selects where to receive the answer.
+These data channels confer no file authority. No ambient project, skills,
+hooks, MCP, account instructions or local login fallback enter the job.
+
+Exactly one of three scopes applies:
+
+- Text: no tools.
+- Search: only public search, with a required output schema.
+- Files: only the sealed Host adapters for one nonempty immutable table.
+  The operator must freshly authorize all inspected objects, aliases and
+  rights together. Revalidate before inference and at dispatch. No grant
+  requests, ordinary executors or search.
+
+Only the first two may run unattended. An unavailable account, rejected
+selection or mismatched startup policy stops the job before inference.
+
 ### Host file access
 
-An independent Host thread starts with an empty table before its first
+An independent interactive Host thread starts with an empty table before its first
 model input. Forks, side chats and workers refer to the same family, not a
 copy. Rewind and resume never restore earlier rights. Unknown history is
 not executable. Preserve the records. No thread in a land joins a Host family.
@@ -269,15 +289,15 @@ requires new authority. Expiry ends authority even between publications
 and on an open stream. The operator sets retention policy at the provider.
 
 A connected land admits authenticated ChatGPT, Claude subscription and
-OpenRouter inference only for the capabilities it holds. Host requires
-fresh operator authorization. Its ceiling is ChatGPT and OpenRouter;
+OpenRouter inference only for the capabilities it holds. Interactive Host
+and file batches require fresh operator authorization. The Host ceiling is ChatGPT and OpenRouter;
 the operator enrolls either or both. Adding a route does not change a
 saved conversation's provider or authorize fallback. Bootstrap
 reads include provider catalogs, usage, workspace routing and managed
 policy. A shared operator login store is not itself a capability. Workers
 receive only access grants for admitted providers, never the operator's
 refresh tokens. Renewal must preserve the provider and account binding.
-Reject batch, hosted Apps, automatic plugin sync and implicit cross-provider
+Reject provider-side batch, hosted Apps, automatic plugin sync and implicit cross-provider
 delegation. Rename is manual; background summaries, scoring and reviewer
 prewarming and cross-chat memory extraction are off. Changing a conversation's settings cannot change the
 installation policy. A separate Host profile must not load the

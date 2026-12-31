@@ -15,7 +15,7 @@ oh and supports Claude lmao
 - Python and Bash tools, reusable JavaScript functions and ordered tool batches
 - [Skill-gated tools](docs/fork.md#skill-gated-mcp-tools), compact tool output, [clone-local instructions](docs/agents_md.md#clone-local-instructions) and incremental instruction updates
 - [Lands](docs/lands.md): create isolated Linux accounts with per-land providers, skills, Depot workers and permissions
-- [Headless execution](docs/fork.md#desktop-access) and `/access` to share selected files with a Host chat and its descendants
+- [Desktop access](docs/fork.md#desktop-access): share files with a Host chat or [one job](docs/lands.md#daily-use)
 - [Live UI reloads and idle server updates](docs/fork.md#local-tui-releases)
 
 [Build and install on Linux](docs/install.md)

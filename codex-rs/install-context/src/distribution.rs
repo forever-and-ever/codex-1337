@@ -42,6 +42,14 @@ pub enum Channel {
 }
 
 impl Channel {
+    /// A pinned desktop snapshot has a manifest but no update target.
+    pub fn desktop(executable: &Path) -> io::Result<Option<Self>> {
+        let Some(root) = executable.parent().and_then(Path::parent) else {
+            return Ok(None);
+        };
+        Ok(Distribution::read_manifest(root)?.map(|(channel, _)| channel))
+    }
+
     /// The running executable's channel; uninstalled builds are production.
     pub fn current() -> Self {
         Distribution::running().map_or(Self::Production, Distribution::channel)

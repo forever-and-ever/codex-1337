@@ -4,7 +4,9 @@
 import hashlib
 import json
 import os
+import pwd
 import re
+import signal
 import socket
 import stat
 import subprocess
@@ -333,7 +335,47 @@ def setup(listener: socket.socket) -> None:
                 pass
 
 
+def batch(arguments: list[str]) -> int:
+    if arguments[:1] != ["run"]:
+        raise SystemExit("Use codex exec run --help for desktop jobs.")
+    user = pwd.getpwuid(os.getuid())
+    runtime = Path("/run/user") / str(user.pw_uid)
+    # Keep the caller's cwd for named inputs and outputs. The model starts
+    # at / with no project. Even arg0's early .env lookup sees a fresh home.
+    with tempfile.TemporaryDirectory(prefix="codex-batch-", dir=runtime) as profile:
+        env = {
+            "HOME": user.pw_dir,
+            "USER": user.pw_name,
+            "CODEX_HOME": profile,
+            "XDG_RUNTIME_DIR": str(runtime),
+            "PATH": "/usr/bin",
+            "LANG": "C.UTF-8",
+        }
+        for key in (
+            "CODEX_DISABLE_TOOLS",
+            "DISPLAY",
+            "XAUTHORITY",
+            "WAYLAND_DISPLAY",
+            "SSH_CONNECTION",
+            "SSH_TTY",
+        ):
+            if key in os.environ:
+                env[key] = os.environ[key]
+        with subprocess.Popen(
+            [PACKAGE / "bin/codex", "--host-batch", *arguments[1:]], env=env
+        ) as job:
+            # A caller such as timeout may terminate just the launcher.
+            def forward(signum: int, _frame: object) -> None:
+                job.send_signal(signum)
+
+            for sig in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
+                signal.signal(sig, forward)
+            return job.wait()
+
+
 def launch(arguments: list[str]) -> int:
+    if arguments[:1] == ["exec"]:
+        return batch(arguments[1:])
     if arguments[:1] == ["--host"]:
         # Host is never a row in Agents. No login, configuration or inherited
         # current directory from the land selected in another terminal.

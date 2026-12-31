@@ -1,5 +1,6 @@
 //! The embedded Host has one operator and one execution boundary. Neither
 //! ordinary land RPC nor a serialized prompt can carry the operator channel.
+mod batch;
 mod launch;
 mod law;
 mod operator;
@@ -19,6 +20,8 @@ use std::sync::OnceLock;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
+pub use batch::Batch;
+pub use batch::batch;
 pub use launch::Action;
 pub use launch::Outcome;
 pub use launch::Read;
@@ -109,6 +112,7 @@ impl Grant {
 
 struct Desk {
     root: PathBuf,
+    batch: Option<Batch>,
     pending: Mutex<BTreeMap<Uuid, operator::Pending>>,
     jobs: Mutex<BTreeMap<Uuid, tokio::sync::broadcast::Sender<()>>>,
     counts: Mutex<BTreeMap<Uuid, (Uuid, usize)>>,
@@ -132,9 +136,14 @@ struct Locked {
 }
 
 impl Desk {
+    fn root(home: &Path) -> PathBuf {
+        home.join("host-files-v1")
+    }
+
     fn new(home: &Path) -> Self {
         Self {
-            root: home.join("host-files-v1"),
+            root: Self::root(home),
+            batch: None,
             pending: Mutex::default(),
             jobs: Mutex::default(),
             counts: Mutex::default(),
@@ -142,6 +151,7 @@ impl Desk {
     }
 
     fn lock(&self) -> Result<Locked> {
+        ensure!(self.batch.is_none(), "Batch grants are fixed.");
         private_dir(&self.root)?;
         let lock = File::options()
             .mode(0o600)
@@ -215,11 +225,31 @@ pub fn governed() -> bool {
 
 pub fn attach(home: &Path, thread: &str, source: Option<&str>, resume: bool) -> Result<()> {
     let desk = DESK.get_or_init(|| Desk::new(home));
-    ensure!(
-        desk.root == home.join("host-files-v1"),
-        "Host profile changed"
-    );
-    desk.join(thread.parse()?, source.map(str::parse).transpose()?, resume)
+    ensure!(desk.root == Desk::root(home), "Host profile changed");
+    let thread = thread.parse()?;
+    if let Some(batch) = &desk.batch {
+        let mut owners = desk.counts();
+        ensure!(
+            owners.is_empty() && source.is_none() && !resume,
+            "A Host batch requires one fresh thread."
+        );
+        let count = match batch {
+            Batch::Text | Batch::Search => 0,
+            Batch::Files(approved) => {
+                private_dir(&desk.root)?;
+                let family = Family {
+                    desk,
+                    thread,
+                    id: thread,
+                };
+                launch::validate_batch(family, &approved.0, |_| true)?;
+                approved.0.grants.len()
+            }
+        };
+        owners.insert(thread, (thread, count));
+        return Ok(());
+    }
+    desk.join(thread, source.map(str::parse).transpose()?, resume)
 }
 
 #[derive(Clone, Copy)]
@@ -256,8 +286,31 @@ impl Family {
         self.desk.counts().get(&self.thread).map(|&(_, n)| n)
     }
 
+    /// Interactive releases must happen under the ledger lock. A batch
+    /// has one immutable table for the lifetime of its only thread.
+    fn with_table<T>(self, read: impl FnOnce(Uuid, &Table) -> T) -> Result<T> {
+        match &self.desk.batch {
+            None => {
+                let locked = self.desk.lock()?;
+                let table = self.table(&locked)?;
+                Ok(read(locked.ledger.members[&self.thread], table))
+            }
+            Some(Batch::Files(approved)) => {
+                let owner = self
+                    .desk
+                    .counts()
+                    .get(&self.thread)
+                    .context("No batch owner")?
+                    .0;
+                ensure!(owner == self.id, "Wrong batch owner");
+                Ok(read(owner, &approved.0))
+            }
+            Some(Batch::Text | Batch::Search) => anyhow::bail!("No files in this batch."),
+        }
+    }
+
     pub fn handles(self) -> Result<Vec<Handle>> {
-        Ok(self.table(&self.desk.lock()?)?.handles())
+        self.with_table(|_, table| table.handles())
     }
 }
 

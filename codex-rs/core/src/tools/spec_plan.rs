@@ -196,16 +196,6 @@ pub(crate) async fn build_tool_router(
         Some(ToolRestriction::Remove(policy)) => Arc::new(session.tool_policy.intersect(&policy)),
         None => Arc::clone(&session.tool_policy),
     };
-    // TELOS(host-file-view): only adapters built for the sealed view may issue Host actions.
-    if crate::host_files::active() {
-        step_store.insert_arc(Arc::clone(&tool_policy));
-        return host::router(
-            turn_context,
-            model_info,
-            &tool_policy,
-            session.tool_policy_ceiling,
-        );
-    }
     // TELOS(startup-tool-ceiling): build the review router before local or nested tools exist.
     if let Some(router) = crate::tool_policy::hosted_router(
         session.tool_policy_ceiling,
@@ -218,6 +208,16 @@ pub(crate) async fn build_tool_router(
         extension_tool_executors(session, step_store),
     )? {
         return Ok(router);
+    }
+    // TELOS(host-file-view): only adapters built for the sealed view may issue Host actions.
+    if crate::host_files::active() {
+        step_store.insert_arc(Arc::clone(&tool_policy));
+        return host::router(
+            turn_context,
+            model_info,
+            &tool_policy,
+            session.tool_policy_ceiling,
+        );
     }
     step_store.insert_arc(Arc::clone(&tool_policy));
     let mut registry = ToolRegistry::with_tool_policy(Arc::clone(&tool_policy));

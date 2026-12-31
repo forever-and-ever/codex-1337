@@ -368,7 +368,7 @@ impl Family {
     async fn dispatch(self, action: Action, write: bool) -> Result<Outcome> {
         let body = serde_json::to_vec(&action)?;
         ensure!(body.len() <= 96 * 1024, "Action exceeds 96 KiB");
-        let table = self.table(&self.desk.lock()?)?.clone();
+        let table = self.with_table(|_, table| table.clone())?;
         let stage = TempDir::new_in(&self.desk.root)?;
         let (stage, table, mut packet, bindings, protected) =
             tokio::task::spawn_blocking(move || -> Result<_> {
@@ -400,18 +400,17 @@ impl Family {
         let revision = table.revision;
         let latest = tokio::task::spawn_blocking(move || capture(&table, &protected)).await??;
         ensure!(latest == bindings, "Host mounts changed during preparation");
-        let payload = {
-            let locked = self.desk.lock()?;
-            let current = self.table(&locked)?;
-            law::release(
-                self.id.as_u128(),
-                locked.ledger.members[&self.thread].as_u128(),
-                revision,
-                current.revision,
-                action,
-            )
-            .context("Host access changed during preparation")?
-        };
+        let payload = self
+            .with_table(|owner, current| {
+                law::release(
+                    self.id.as_u128(),
+                    owner.as_u128(),
+                    revision,
+                    current.revision,
+                    action,
+                )
+            })?
+            .context("Host access changed during preparation")?;
         let mut commit = serde_json::to_vec(&payload)?;
         commit.push(b'\n');
         stdin.write_all(&commit).await?;

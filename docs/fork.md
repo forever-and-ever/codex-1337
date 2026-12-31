@@ -724,7 +724,7 @@ manage the shared table. **+** adds a handle, **Del** revokes it and
 Host has separate history. Reopening a land chat cannot promote it.
 Shared queued work stays with the shared server.
 
-Host sessions require the optional `codex-sudo` helper with fresh
+Interactive Host sessions require the optional `codex-sudo` helper with fresh
 `--authenticate-host` support at `~/.local/bin/codex-sudo`. Its separate
 approval socket can authorize a single command instead of a whole session.
 
@@ -869,7 +869,8 @@ search, settings, session metadata and recent context to ChatGPT, even
 from Claude and OpenRouter. It requires a ChatGPT grant. Where the
 operator excludes ChatGPT, live access instead offers a [direct page
 reader](lands.md#daily-use). No background scoring, automatic chat
-titles, hosted Apps or batch.
+titles, hosted Apps or provider-side batch. [Desktop jobs](lands.md#daily-use)
+use live ChatGPT requests.
 
 Ordinary Codex treats OpenAI, Anthropic and OpenRouter as equally trusted
 with conversation data. A privacy or data-locality rule either permits all

@@ -36,7 +36,20 @@ pub(super) fn router(
 ) -> super::CodexResult<super::ToolRouter> {
     let mut registry = ToolRegistry::with_tool_policy(Arc::clone(policy));
     registry.host_only = true;
-    if ceiling.is_none() && !policy.dynamic_tools_only() && !policy.require_managed_sandbox {
+    let enabled =
+        ceiling.is_none() && !policy.dynamic_tools_only() && !policy.require_managed_sandbox;
+    if let Some(batch) = codex_host_access::batch() {
+        if let codex_host_access::Batch::Files(files) = batch
+            && enabled
+        {
+            for tool in [FileTool::List, FileTool::Read, FileTool::Exec] {
+                registry.add_with_exposure(tool, ToolExposure::DirectModelOnly);
+            }
+            if files.writable() {
+                registry.add_with_exposure(FileTool::Save, ToolExposure::DirectModelOnly);
+            }
+        }
+    } else if enabled {
         let features = turn.config.features.get();
         registry.add(super::WorkStatusHandler);
         registry.add(super::CurrentTimeHandler);
@@ -168,7 +181,11 @@ impl FileTool {
         };
         let outcome = tokio::time::timeout(Duration::from_secs(120), family.run(action, write))
             .await.map_err(|_| fault("Host action exceeded two minutes."))?
-            .map_err(|_| fault("Cannot prepare this view. Ask the user to check /access for changed files or mounts."))?;
+            .map_err(|_| fault(if codex_host_access::batch().is_some() {
+                "Cannot prepare the fixed file view. Check the granted paths and mounts."
+            } else {
+                "Cannot prepare this view. Ask the user to check /access for changed files or mounts."
+            }))?;
         Ok(json!(outcome))
     }
 }
