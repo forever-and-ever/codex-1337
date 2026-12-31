@@ -20,12 +20,26 @@ pub(super) fn join(resume: bool, prior: Option<u128>, origin: Option<u128>) -> O
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
-        #![verifier::proof_note("One batch consumes exactly its displayed family revision, without wraparound")]
-        out.is_some() <==> family == current && expected == actual && actual < u64::MAX,
+        #![verifier::proof_note("Only the displayed revision and live request can publish. Only management can clear the table.")]
+        out.is_some() <==> family == current && expected == actual && actual < u64::MAX
+            && request == pending && (request.is_none() || kept > 0),
         out.is_some() ==> out.unwrap() as int == actual as int + 1,
 ))]
-pub(super) fn advance(family: u128, current: u128, expected: u64, actual: u64) -> Option<u64> {
-    if family == current && expected == actual && actual < u64::MAX {
+pub(super) fn advance(
+    family: u128,
+    current: u128,
+    expected: u64,
+    actual: u64,
+    request: Option<u128>,
+    pending: Option<u128>,
+    kept: usize,
+) -> Option<u64> {
+    if family == current
+        && expected == actual
+        && actual < u64::MAX
+        && request == pending
+        && (request.is_none() || kept > 0)
+    {
         Some(actual + 1)
     } else {
         None

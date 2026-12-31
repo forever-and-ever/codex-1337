@@ -534,7 +534,7 @@ class Release:
         return (
             "Replace the desktop controller and grant publisher. Switch every worker at idle.\n"
             f"Previous: {self.before or 'none'}\nCommit: {self.revision}\n"
-            f"SHA256SUMS: {self.after}\nReview references supplied by proposer:\n{self.reviews}"
+            f"SHA256SUMS: {self.after}\nSecurity review supplied by proposer:\n{self.reviews}"
         )
 
     def apply(self) -> Receipt:
@@ -596,16 +596,16 @@ def inspect_release(folder: Path, action: Action) -> Release:
     )
     if meta is None or bool(meta[2]) != (action is Action.STAGING):
         raise ValueError("Wrong release channel or manifest.")
-    # These are references for the operator to check, not proof of a review.
+    # The operator checks the reference against the independent report.
     reviews = (folder / "reviews").read_bytes().decode("ascii")
-    identifier = r"([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})"
+    identifier = r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}"
     receipt = re.fullmatch(
-        f"{action} {meta[1]} {checksum}\nAstra PASS {identifier}\nDeepSeek PASS {identifier}\n",
+        f"{action} {meta[1]} {checksum}\nDeepSeek PASS {identifier}\n",
         reviews,
     )
     require(
-        receipt is not None and receipt[1] != receipt[2],
-        "Missing independent review references for this build.",
+        receipt is not None,
+        "Missing DeepSeek security review for this build.",
     )
     return Release(
         channel, folder, meta[1], read_selector(channel, "current"), checksum, reviews

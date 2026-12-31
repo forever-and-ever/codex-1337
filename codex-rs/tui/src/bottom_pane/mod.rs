@@ -323,6 +323,7 @@ pub(crate) struct BottomPane {
 
     /// Stack of views displayed instead of the composer (e.g. popups/modals).
     view_stack: Vec<Box<dyn BottomPaneView>>,
+    pub(crate) file_pointer: std::rc::Weak<std::cell::Cell<Option<crossterm::event::MouseEvent>>>,
     prompt_gate: PromptGate,
     pub(crate) key_chord_reset_requested: bool,
     pub(crate) key_chord_pending: bool,
@@ -437,6 +438,7 @@ impl BottomPane {
         Self {
             composer,
             view_stack: Vec::new(),
+            file_pointer: std::rc::Weak::new(),
             prompt_gate: PromptGate::default(),
             key_chord_reset_requested: false,
             key_chord_pending: false,

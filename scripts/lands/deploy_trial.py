@@ -300,12 +300,12 @@ def channel() -> None:
 
     def report(build: str) -> None:
         Path("report").write_text(
-            f"production {commit} {build}\nAstra PASS 00000000-0000-0000-0000-000000000001\nDeepSeek PASS 00000000-0000-0000-0000-000000000002\n"
+            f"production {commit} {build}\nDeepSeek PASS 00000000-0000-0000-0000-000000000002\n"
         )
 
     report(first)
     Path("report").write_text(
-        Path("report").read_text().replace("000000000002", "000000000001")
+        Path("report").read_text().replace("DeepSeek PASS", "DeepSeek BLOCK")
     )
     exercise(*args, channel=True, success=False)
     assert not (switch / "current").is_symlink()

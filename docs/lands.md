@@ -62,8 +62,9 @@ Only the release land can propose a Codex channel update.
 
 [Host](fork.md#desktop-access) has separate history and a private file view.
 After a fresh password challenge, `codex --host` starts with no desktop
-files shared. Use `/access` to grant files or trees. Host can use ChatGPT
-and OpenRouter where enrolled. It never appears in the shared roster.
+files shared. Approve requests in place or use `/access` to manage grants.
+Host can use ChatGPT and OpenRouter where enrolled. It never appears in
+the shared roster.
 
 Use `codex-land-move NAME LAND` on the desktop for a named, unloaded
 legacy chat. Substitute the full ID for an ambiguous name. Use

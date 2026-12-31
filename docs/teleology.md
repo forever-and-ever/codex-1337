@@ -343,7 +343,7 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Telos: ask a model to work on selected desktop files without making the desktop its workspace.
 - Holds: Host authentication admits a controller, not an executor. A family shares one operator-edited table. The prompt and the dispatch registry start without personal files, even on resume or Full Access. Only a sealed view of the current table may act on files.
 - Owners: `codex-rs/host-access`, `codex-rs/core/src/host_files.rs`, `codex-rs/core/src/tools/spec_plan/host.rs`, `codex-rs/tui/src/chatwidget/host_access.rs`.
-- Tripwire: `governed_host_wire_and_replay`, `only_a_live_family_decision_releases_a_command`, `only_the_review_screen_commits_the_selected_paths`, `codex-rs/host-access/test_mounts.py`.
+- Tripwire: `governed_host_wire_and_replay`, `only_a_live_family_decision_releases_a_command`, `host_files_decide_only_the_displayed_selection`, `codex-rs/host-access/test_mounts.py`.
 - Pressure: new prompt inputs, native tools and thread startup routes must not inherit the controller's filesystem.
 - Evidence: [Host file access](../semantics.md#host-file-access).
 

@@ -34,13 +34,13 @@ does not undo an install or remove the startup link. Check
 
 Prepare a clean commit with `scripts/install-local --land-bundle`.
 Append `--staging` for a separate staging channel. A review covers one
-channel and one build. After both security reviewers pass, write a
-three-line receipt, substituting the full commit, the digest of
-`SHA256SUMS` and the two review IDs:
+channel and one build. Ask a fresh DeepSeek reviewer to assess security
+only: authority, data flows, credentials and release integrity. Report
+incidental nonsecurity bugs separately. After a pass, write the full
+commit, the digest of `SHA256SUMS` and the review ID:
 
 ~~~text
 production COMMIT SHA256
-Astra PASS UUID
 DeepSeek PASS UUID
 ~~~
 
@@ -48,8 +48,8 @@ DeepSeek PASS UUID
 land-deploy --codex production --reviews receipt /path/to/bundle
 ~~~
 
-Compare the dialog to the independent review report. References come
-from the submitting land; they do not authenticate the verdicts. Approval
+Compare the dialog to the independent review report. The submitting
+land supplies the reference; it does not authenticate the verdict. Approval
 selects the controller, grant publisher and all workers on that channel.
 New launches resolve the selected snapshot once. Existing workers use
 the idle drain. A selection receipt does not mean every worker switched.
