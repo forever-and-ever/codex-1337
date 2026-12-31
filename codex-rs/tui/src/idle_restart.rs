@@ -23,6 +23,15 @@ const HANDOFF_ENV: &str = "CODEX_TUI_IDLE_RESTART";
 const IDLE: Duration = Duration::from_mins(/*mins*/ 5);
 static REJOINING_THREAD: OnceLock<ThreadId> = OnceLock::new();
 
+pub(crate) fn quiet_period() -> Duration {
+    if crate::controller::active() {
+        // Land workers check the same selector every five seconds.
+        Duration::from_secs(/*secs*/ 5)
+    } else {
+        IDLE
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 struct Handoff {
     pid: u32,
@@ -103,12 +112,13 @@ impl IdleRestart {
     }
 
     pub(crate) fn postpone(&mut self) {
-        self.deadline = Some(Instant::now() + IDLE);
+        self.deadline = Some(Instant::now() + quiet_period());
     }
 
     pub(crate) fn set_ready(&mut self, ready: bool) {
         if ready {
-            self.deadline.get_or_insert_with(|| Instant::now() + IDLE);
+            self.deadline
+                .get_or_insert_with(|| Instant::now() + quiet_period());
         } else {
             self.deadline = None;
         }

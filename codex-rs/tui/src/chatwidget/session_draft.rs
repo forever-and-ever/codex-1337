@@ -117,7 +117,10 @@ impl ChatWidget {
         self.session_draft = Some(SessionDraft::Editing);
         // Show the same selection as thread/start. Do not load a local
         // configuration from what is a path on another computer.
-        if let Some(path) = self.draft_context.remote_cwd.as_deref().or(remote_default)
+        if self.draft_context.remote_cwd.is_none() {
+            self.draft_context.remote_cwd = remote_default.map(std::path::Path::to_path_buf);
+        }
+        if let Some(path) = self.draft_context.remote_cwd.as_deref()
             && let Ok(cwd) = super::PathUri::from_host_native_path(path)
         {
             self.current_cwd = cwd;

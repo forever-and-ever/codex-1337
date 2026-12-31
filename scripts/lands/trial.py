@@ -34,14 +34,15 @@ from websockets.sync.client import unix_connect
 HERE = Path(__file__).resolve().parent
 ROOT = Path("/bench")
 GATE = ROOT / "gate.sock"
-OTHER = ROOT / "other.sock"
 STORE = ROOT / "store"
 DESK = ROOT / "desktop"
 CONFIG = DESK / ".config/codex-lands"
 PROFILE = DESK / ".local/state/codex-lands/profile"
+RECEIPTS = PROFILE / "log/ui-reload/receipts.jsonl"
 ADDRESS = "127.0.0.1:18321"
 ROLE = ROOT / "worker"
-CLIENT = ROOT / "controller"
+CHANNEL = Path("/var/lib/codex-lands/channels/production")
+FIRST, SECOND, BROKEN, WRONG_CHANNEL = (CHANNEL / (digit * 64) for digit in "abcd")
 type Json = dict[str, object]
 
 
@@ -117,6 +118,11 @@ def outer(binaries: Path, interactive: bool) -> None:
             command.extend(["--ro-bind", str(source.resolve(strict=True)), str(target)])
 
         directory_root = Path(directory)
+        releases = directory_root / "releases"
+        releases.mkdir()
+        command.extend(["--bind", str(releases), str(CHANNEL)])
+        for bundle in (FIRST, SECOND):
+            mount(binaries / "codex-land", bundle / "bin/codex-land")
         uid, gid = os.getuid(), os.getgid()
         write(directory_root / "passwd", f"gate:x:{uid}:{gid}:Gate:{ROOT}:/bin/sh\n")
         write(directory_root / "group", f"gate:x:{gid}:\n")
@@ -124,8 +130,10 @@ def outer(binaries: Path, interactive: bool) -> None:
             mount(directory_root / path, Path("/etc") / path)
         for app in ["mcp-depot", "mcp-run"]:
             mount(executable(app), ROLE / "bin" / app)
-        mount(executable("vauban"), ROOT / "tools/vauban")
-        mount(binaries / "codex-land", CLIENT / "bin/codex-land")
+        worker = Path("/etc/codex-grants/current/depot/vauban/server")
+        mount(
+            worker if worker.is_file() else executable("vauban"), ROOT / "tools/vauban"
+        )
         mount(binaries / "codex-land-server", ROLE / "bin/backend")
         mount(binaries / "codex-code-mode-host", ROLE / "bin/codex-code-mode-host")
         for module in ["websockets", "pyte", "wcwidth"]:
@@ -182,29 +190,23 @@ def keypair(path: Path) -> str:
     return " ".join(Path(str(path) + ".pub").read_text().split()[:2])
 
 
-def enroll() -> None:
+def enroll() -> Path:
     CONFIG.mkdir(parents=True, exist_ok=True)
     host = keypair(ROOT / "ssh_host")
-    records = []
     Path("/run/codex-lands").mkdir()
-    for label, gate in [("dev", GATE), ("other", OTHER)]:
-        token = uuid4().hex[:24]
-        public = keypair(CONFIG / (token + ".key"))
-        write(CONFIG / (token + ".hosts"), f"{token} {host}\n")
-        records.append(
-            {"id": token, "label": label, "address": ADDRESS, "directory": "/land/work"}
-        )
-        login = f"gate-{token}"
-        write(ROOT / "keys" / login, f"restrict {public}\n")
-        Path(f"/run/codex-lands/{login}.sock").symlink_to(gate)
-        (ROOT / f"{label}.relays").symlink_to(ROOT / f"{login}.log")
-    # This namespace maps one real uid. Give sshd two independent synthetic login names.
+    token, peer = uuid4().hex[:24], uuid4().hex[:24]
+    records = [
+        {"id": token, "label": "dev", "address": ADDRESS, "directory": "/land/work"},
+        {"id": peer, "label": "other", "address": "local", "directory": "/land/work"},
+    ]
+    public = keypair(CONFIG / (token + ".key"))
+    write(CONFIG / (token + ".hosts"), f"{token} {host}\n")
+    login = f"gate-{token}"
+    write(ROOT / "keys" / login, f"restrict {public}\n")
+    Path(f"/run/codex-lands/{login}.sock").symlink_to(GATE)
+    (ROOT / "dev.relays").symlink_to(ROOT / f"{login}.log")
     with (ROOT / "passwd").open("a") as users:
-        for record in records:
-            print(
-                f"gate-{record['id']}:x:{os.getuid()}:{os.getgid()}:Gate:{ROOT}:/bin/sh",
-                file=users,
-            )
+        print(f"{login}:x:{os.getuid()}:{os.getgid()}:Gate:{ROOT}:/bin/sh", file=users)
     write(CONFIG / "controller.json", json.dumps(records))
     # Record the relay identity so the trial can interrupt its own connection.
     relay = (
@@ -221,6 +223,7 @@ AuthorizedKeysFile {ROOT}/keys/%u
 {relay}
 """,
     )
+    return Path(f"/run/codex-lands/gate-{peer}.sock")
 
 
 def png() -> bytes:
@@ -285,10 +288,41 @@ def seed_twin(store: Path, label: str) -> None:
     )
 
 
+def select_release(bundle: Path) -> None:
+    link = CHANNEL / "switch/new"
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to("../" + bundle.name)
+    link.replace(link.with_name("current"))
+
+
 def setup() -> None:
-    for role in (CLIENT, ROLE):
-        (role / "bin").mkdir(parents=True, exist_ok=True)
-        shutil.copy(HERE / "enter", role)
+    for revision, bundle in enumerate((FIRST, SECOND, BROKEN), start=701):
+        write(bundle / "distribution", f"tui_revision={revision}\n")
+    (FIRST / "libexec").mkdir()
+    shutil.copy(HERE / "enter", FIRST / "libexec")
+    # Pause the first probe so typing can resume. The second accepts the
+    # checkpoint but the actual renderer fails before it can take custody.
+    failed = BROKEN / "bin/codex-land"
+    write(
+        failed,
+        f"""#!/bin/sh
+if [ "$1" = debug ]; then
+    if [ ! -f /operator/profile/probing ]; then
+        echo started >/operator/profile/probing
+        sleep 0.5
+    fi
+    exec /opt/distributions/{FIRST.name}/bin/codex-land "$@"
+fi
+exit 1
+""",
+    )
+    failed.chmod(0o700)
+    write(WRONG_CHANNEL / "distribution", "channel=staging\ntui_revision=704\n")
+    refused = WRONG_CHANNEL / "bin/codex-land"
+    write(refused, "#!/bin/sh\ntouch /operator/profile/wrong-channel\nexit 1\n")
+    refused.chmod(0o700)
+    select_release(FIRST)
+    shutil.copy(HERE / "enter", ROLE)
     # A fixture payload, never a switch in the installed service.
     write(
         ROLE / "bin/codex-land-server",
@@ -331,6 +365,7 @@ default_claude_account = "operator-only"
 reasoning_effort = "high"
 instructions = "operator-only"
 [tui]
+status_line = ["codex-version", "thread-name", "current-dir"]
 agents_overview_grouping = "project"
 """,
     )
@@ -464,7 +499,7 @@ class Terminal:
         try:
             termios.tcsetwinsize(slave, (41, 132))
             self.process = subprocess.Popen(
-                [CLIENT / "enter", "controller", *args],
+                [FIRST / "libexec/enter", "controller", *args],
                 stdin=slave,
                 stdout=slave,
                 stderr=slave,
@@ -507,6 +542,8 @@ class Terminal:
             if b"\x1b[6n" in data:
                 self.send("\x1b[1;1R")
         lines = [line.rstrip() for line in self.screen.display if line.strip()]
+        if RECEIPTS.is_file():
+            print(RECEIPTS.read_text()[-1200:], flush=True)
         raise RuntimeError(
             f"waiting for {text!r}, client={self.process.poll()}, screen={(lines[:9] + lines[-6:])!r}"
         )
@@ -573,6 +610,19 @@ def ui(stack: ExitStack) -> None:
     stack.callback(term.close)
     term.wait("@dev")
     term.wait("/land/work")
+    term.wait("tui-701")
+    term.send("unsent-before-chat")
+    term.wait("unsent-before-chat")
+    mapping = CONFIG / "controller.json"
+    original_roster = mapping.read_bytes()
+    write(mapping, json.dumps([json.loads(original_roster)[1] | {"label": "dev"}]))
+    select_release(SECOND)
+    term.wait("tui-702", timeout=29)
+    term.wait("unsent-before-chat")
+    term.wait("/land/work")
+    mapping.write_bytes(original_roster)
+    term.send("\x15")
+    print("idle controller rollover retained the unsent first draft", flush=True)
     for refused in ("/operator/profile/not-an-upload.png", "/inbox/indirect.png"):
         term.send("\x1b[200~" + refused + "\x1b[201~")
         term.wait(refused)
@@ -597,8 +647,19 @@ def ui(stack: ExitStack) -> None:
     write(STORE / "release", "ok")
     term.wait("Held receipt")
     term.wait("unsent-canary")
+    select_release(BROKEN)
+    wait_for(PROFILE / "probing", "started")
+    term.send("-typing")
+    term.wait("unsent-canary-typing")
+    wait_for(RECEIPTS, "deferred")
+    wait_for(RECEIPTS, "fallback_ready")
+    term.screen.reset()
+    term.wait("tui-702")
+    term.wait("unsent-canary-typing")
+    term.wait("Held receipt")
+    print("failed replacement restored the chat and draft", flush=True)
     records = (STORE / "requests").read_text()
-    require("unsent-canary" not in records, "draft left the controller")
+    require("unsent-" not in records, "draft left the controller")
     require(
         sum("hold-fixture" in line for line in records.splitlines()) == 1,
         "replayed turn",
@@ -645,10 +706,25 @@ def ui(stack: ExitStack) -> None:
     require(not (ROOT / "other/requests").exists(), "peer received unexpected work")
     print("mark bound by installation; explicit image upload passed", flush=True)
     term.send("\x15")
+    select_release(WRONG_CHANNEL)
     term.send("/reload")
     term.wait("/reload")
     term.send("\r")
-    term.wait("Restart the land controller")
+    term.wait("Not the selected Lands UI")
+    require(not (PROFILE / "wrong-channel").exists(), "probed another channel")
+    select_release(FIRST)
+    term.send("/reload")
+    term.wait("/reload")
+    term.send("\r")
+    term.wait("tui-701")
+    term.wait("Land receipt")
+    wait_for(RECEIPTS, '"build":"aaaaaaaaaaaa"')
+    manual = [json.loads(line) for line in RECEIPTS.read_text().splitlines()]
+    require(
+        any(r["trigger"] == "manual" and r["outcome"] == "ready" for r in manual),
+        "manual reload did not commit",
+    )
+    print("wrong channel refused before probe; manual rollback passed", flush=True)
     term.send("!! echo local-probe")
     term.wait("echo local-probe")
     time.sleep(0.15)
@@ -704,6 +780,16 @@ def browser(stack: ExitStack) -> None:
         "lost backend on switch",
     )
     print("peer switch preserved routing with duplicate IDs", flush=True)
+    listing.wait("Ask Codex")
+    listing.send("unsent-peer")
+    listing.wait("unsent-peer")
+    select_release(SECOND)
+    listing.wait("tui-702")
+    listing.wait("@other")
+    listing.wait("peer-followup")
+    listing.wait("unsent-peer")
+    listing.send("\x15")
+    print("idle rollover rejoined the selected local peer", flush=True)
     listing.submit("approval-fixture")
     listing.wait("Yes, proceed")
     listing.wait("@other")
@@ -713,6 +799,11 @@ def browser(stack: ExitStack) -> None:
     listing.send("\x1b")
     listing.wait("Ask Codex")
     require(not (ROOT / "other/approved").exists(), "cancelled command ran")
+    require(
+        "approval-fixture" not in (STORE / "requests").read_text(),
+        "restored peer request went to the launch land",
+    )
+    select_release(FIRST)
     print("operator prompt and refusal passed", flush=True)
 
 
@@ -773,7 +864,7 @@ def inner(interactive: bool) -> None:
         "disconnected test namespace required",
     )
     setup()
-    enroll()
+    local_gate = enroll()
     depot()
     write(Path("/tmp/operator"), "test")
     with ExitStack() as stack:
@@ -788,7 +879,7 @@ def inner(interactive: bool) -> None:
             .replace('"danger-full-access"', '"workspace-write"'),
         )
         server = launch_worker(stack, STORE, GATE)
-        peer = launch_worker(stack, ROOT / "other", OTHER)
+        peer = launch_worker(stack, ROOT / "other", local_gate)
         ssh = stack.enter_context(
             child("/usr/bin/sshd", "-D", "-e", "-f", ROOT / "sshd.conf")
         )
@@ -799,7 +890,7 @@ def inner(interactive: bool) -> None:
                 flush=True,
             )
             write(STORE / "release", "ok")
-            subprocess.run([CLIENT / "enter", "controller"], check=True)
+            subprocess.run([FIRST / "libexec/enter", "controller"], check=True)
             return
         print("server lifecycle and pairing refusals passed", flush=True)
         write(STORE / "test-controls", "")

@@ -20,7 +20,8 @@ impl App {
         &mut self,
         idle_candidate: Option<PathBuf>,
     ) -> std::io::Result<()> {
-        if crate::controller::active() {
+        #[cfg(target_os = "linux")]
+        if crate::controller::active() && !crate::reload::worker::is_hosted() {
             self.chat_widget
                 .add_error_message("Restart the land controller to update it.".to_string());
             return Ok(());
@@ -71,7 +72,8 @@ impl App {
             && !self.reconnect.offline
             && self.chat_widget.can_reload_ui()
             && !self.parked_backends_block_reload()
-            && (crate::reload::ssh_alias(&self.app_server_target).is_none()
+            && (crate::controller::active()
+                || crate::reload::ssh_alias(&self.app_server_target).is_none()
                 || self.chat_widget.session_draft.is_none())
             && matches!(self.farm.state, farm::FarmRequestState::Idle)
             && !self.queued_messages.has_pending_removals()
@@ -103,7 +105,8 @@ impl App {
         if self.agents_overview.parked_draft.is_some() {
             return Err("Use /new to return to your unsent draft before reloading.".into());
         }
-        if crate::reload::ssh_alias(&self.app_server_target).is_some()
+        if !crate::controller::active()
+            && crate::reload::ssh_alias(&self.app_server_target).is_some()
             && self.chat_widget.session_draft.is_some()
         {
             return Err("Send or discard the SSH session draft before reloading.".into());

@@ -107,6 +107,7 @@ pub async fn initialize(cli: &mut Cli) -> io::Result<()> {
         control::Response::State(None) => (None, RejectionHandoff::Legacy, false),
         control::Response::Error(message) => return Err(io::Error::other(message)),
         control::Response::Ok
+        | control::Response::Deferred
         | control::Response::Connected(_)
         | control::Response::SshActionRequired(_) => {
             return Err(io::Error::other("Missing UI checkpoint"));
@@ -258,6 +259,10 @@ pub(crate) async fn proxy(
     let Some(worker) = WORKER.get() else {
         return Ok(endpoint);
     };
+    let land_socket = match &endpoint {
+        RemoteAppServerEndpoint::Ssh { alias } => alias.land_socket_name(),
+        _ => None,
+    };
     let request_endpoint: control::Endpoint = endpoint.into();
     let is_ssh = matches!(request_endpoint, control::Endpoint::Ssh { .. });
     if is_ssh && !worker.ssh_broker {
@@ -268,7 +273,9 @@ pub(crate) async fn proxy(
     }
     let name = match request(control::Request::Connect(request_endpoint)).await? {
         control::Response::Ok if !is_ssh => "server.sock".into(),
-        control::Response::Connected(slot) if is_ssh => ssh_socket_name(slot),
+        control::Response::Connected(slot) if is_ssh => {
+            land_socket.unwrap_or_else(|| ssh_socket_name(slot))
+        }
         control::Response::SshActionRequired(message) if is_ssh => {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, message));
         }
@@ -302,7 +309,9 @@ pub(crate) async fn reload(
     } else {
         control::ReloadPayload::Manual(state)
     };
+    let idle = matches!(payload, control::ReloadPayload::Idle(_));
     match request(control::Request::Reload(payload)).await? {
+        control::Response::Deferred if idle => Ok(()),
         control::Response::Error(message) => Err(io::Error::other(message)),
         _ => Err(io::Error::other("UI replacement returned unexpectedly")),
     }
@@ -318,6 +327,7 @@ pub(crate) async fn ready() -> io::Result<()> {
         }
         control::Response::Error(message) => Err(io::Error::other(message)),
         control::Response::State(_)
+        | control::Response::Deferred
         | control::Response::Connected(_)
         | control::Response::SshActionRequired(_) => {
             Err(io::Error::other("Unexpected UI host response"))

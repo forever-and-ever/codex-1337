@@ -59,7 +59,7 @@ impl Channel {
 /// An installed bundle, as its manifest describes it.
 #[derive(Debug, Eq, PartialEq)]
 pub struct Distribution {
-    distributions: PathBuf,
+    entrypoint: PathBuf,
     channel: Channel,
     tui_revision: Option<u64>,
 }
@@ -90,13 +90,17 @@ impl Distribution {
             return Ok(None);
         };
         Ok(Some(Self {
-            distributions: distributions.to_path_buf(),
+            entrypoint: if executable.ends_with("bin/codex-land") {
+                distributions.join("switch/current/bin/codex-land")
+            } else {
+                distributions.join("current/bin/codex")
+            },
             channel,
             tui_revision,
         }))
     }
 
-    /// The land launcher exposes only its pinned manifest, never an update root.
+    /// Pinned workers and Host have a manifest but no update root.
     pub fn running_revision() -> Option<u64> {
         static REVISION: LazyLock<Option<u64>> = LazyLock::new(|| {
             if let Some(bundle) = Distribution::running() {
@@ -168,7 +172,7 @@ impl Distribution {
 
     /// The executable of the latest release installed beside this bundle.
     pub fn entrypoint(&self) -> PathBuf {
-        self.distributions.join("current/bin/codex")
+        self.entrypoint.clone()
     }
 }
 

@@ -151,6 +151,13 @@ pub fn installations() -> Option<&'static [SshAlias]> {
 }
 
 impl SshAlias {
+    /// Unlike SSH labels and connection slots, installation IDs stay bound
+    /// to the same recipient across renderer replacements.
+    pub fn land_socket_name(&self) -> Option<String> {
+        let entry = ROUTES.get()?.by_id.get(self)?;
+        Some(format!("land-{}.sock", entry.id.as_str()))
+    }
+
     pub fn local_land(&self) -> Option<&'static Self> {
         let entry = ROUTES.get()?.by_id.get(self)?;
         matches!(entry.address, Address::Local).then_some(&entry.id)
@@ -172,6 +179,27 @@ pub(crate) fn resolve(
     let Some(routes) = ROUTES.get() else {
         return Ok((endpoint, None));
     };
+    // The supervisor owns the upstream connection. Its renderer can use
+    // only that installation's socket in this window's private IPC directory.
+    #[cfg(target_os = "linux")]
+    if let RemoteAppServerEndpoint::UnixSocket { socket_path } = &endpoint {
+        let directory = std::env::var_os("CODEX_UI_HOST")
+            .map(PathBuf::from)
+            .ok_or_else(|| denied("missing UI supervisor"))?;
+        let root = codex_uds::shared_daemon_socket_directory()?;
+        if directory.parent() == Some(root.as_path())
+            && directory
+                .file_name()
+                .is_some_and(|name| name.as_encoded_bytes().starts_with(b"ui-"))
+            && let Some(id) = routes.by_id.keys().find(|id| {
+                id.land_socket_name()
+                    .is_some_and(|name| directory.join(name) == socket_path.as_path())
+            })
+        {
+            return Ok((endpoint, id.local_land()));
+        }
+        return Err(denied("not an enrolled UI socket"));
+    }
     let RemoteAppServerEndpoint::Ssh { alias } = &endpoint else {
         return Err(denied("controller requires an enrolled installation"));
     };

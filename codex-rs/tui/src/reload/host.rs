@@ -125,6 +125,7 @@ async fn supervise(
     host.launch(host.previous.clone(), &launched);
     let mut exiting: Option<(i32, Instant)> = None;
     let mut confirm_exit = false;
+    let mut last_input: Option<Instant> = None;
     let exit = loop {
         if let Some((code, deadline)) = exiting
             && ((!host.output_open && host.output.is_empty()) || Instant::now() >= deadline)
@@ -191,6 +192,17 @@ async fn supervise(
                             Reload::Checking(Admission { origin: Origin::Worker { idle_candidate, .. }, .. }, _) => idle_candidate.take(),
                             _ => None,
                         };
+                        // The renderer stops reading while the host checks its
+                        // checkpoint. Input arriving meanwhile belongs to that renderer.
+                        if idle_candidate.is_some() && (!host.input.is_empty()
+                            || last_input.is_some_and(|at| at.elapsed() < crate::idle_restart::quiet_period()))
+                        {
+                            if let Some(Admission { origin: Origin::Worker { reply, .. }, .. }) = host.reload.reject(false) {
+                                host.receipts.finish("deferred", Some("input"));
+                                let _ = reply.send(control::Response::Deferred);
+                            }
+                            continue;
+                        }
                         let Some(admission) = host.reload.admit(Attempt {deadline: Deadline::new(Instant::now()), idle_candidate}) else { continue };
                         if let Some(worker) = &host.worker { host.previous = worker.executable.clone(); }
                         host.launch(candidate, &launched);
@@ -303,6 +315,7 @@ async fn supervise(
                     if result.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::Interrupted) { continue; }
                     let count = result?;
                     if count == 0 { break 0 }
+                    last_input = Some(Instant::now());
                     if host.reload.failed() {
                         if confirm_exit {
                             if bytes[..count].iter().any(|key| matches!(key, b'y' | b'Y')) { break 0 }

@@ -136,7 +136,11 @@ pub(super) async fn route(
                                 Socket::Ssh(slots)
                             }
                         };
-                        let listener = match UnixListener::bind(directory.join(socket.name())) {
+                        let name = match &key {
+                            RouteKey::Ssh(alias) => alias.land_socket_name(),
+                            RouteKey::Primary => None,
+                        }.unwrap_or_else(|| socket.name());
+                        let listener = match UnixListener::bind(directory.join(name)) {
                             Ok(listener) => listener,
                             Err(error) => {
                                 let _ = request.reply.send(control::Response::Error(format!(
@@ -361,6 +365,7 @@ async fn run(
                                 result: serde_json::json!({
                                     "userAgent": "codex-ui-host",
                                     "serverVersion": client.server_version(),
+                                    "threadCoordination": client.supports_thread_coordination(),
                                     "serverBuildRevision": client.server_build_revision(),
                                     "codexHome": client.codex_home(),
                                     "platformFamily": client.platform_family(),

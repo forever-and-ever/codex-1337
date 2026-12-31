@@ -67,6 +67,19 @@ async fn main() -> std::process::ExitCode {
 }
 
 async fn run() -> anyhow::Result<()> {
+    // Probes must not open a terminal, read the roster or write preferences.
+    let args = || std::env::args_os().skip(1);
+    if args().eq(["debug", "tui-reload-probe"]) {
+        println!("{}", codex_tui::UI_RELOAD_PROTOCOL);
+        return Ok(());
+    }
+    if args().eq(["debug", "tui-reload-probe", "--checkpoint-versions"]) {
+        println!(
+            "{}",
+            serde_json::to_string(codex_tui::UI_RELOAD_CHECKPOINT_VERSIONS)?
+        );
+        return Ok(());
+    }
     let options = Options::parse();
     codex_http_client::disclosure::install_controller()?;
     if let Some(roster) = options.plan {
@@ -93,6 +106,12 @@ async fn run() -> anyhow::Result<()> {
         "--cd requires an absolute path on the land"
     );
     let (endpoint, directory) = land::initialize(options.land.as_deref())?;
+    #[cfg(target_os = "linux")]
+    if codex_install_context::Distribution::running().is_some() && codex_tui::should_host_ui() {
+        let status = codex_tui::run_ui_host(None).await?;
+        ensure!(status == 0, "UI exited with status {status}");
+        return Ok(());
+    }
     let preferences = codex_utils_absolute_path::AbsolutePathBuf::from_absolute_path(
         "/operator/preferences/config.toml",
     )?;
@@ -102,6 +121,8 @@ async fn run() -> anyhow::Result<()> {
     if !cli.agents_overview {
         cli.cwd = Some(options.cd.unwrap_or(directory));
     }
+    #[cfg(target_os = "linux")]
+    codex_tui::initialize_ui_worker(&mut cli).await?;
     let paths = Arg0DispatchPaths {
         codex_self_exe: Some(std::env::current_exe()?),
         ..Default::default()

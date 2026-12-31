@@ -115,7 +115,13 @@ impl RetainedInput {
         {
             // The retained choice applies to this draft only, never to a subsequent /new.
             cli.model = None;
-            cli.cwd = Some(draft.cwd.to_path_buf());
+            // The config directory belongs to the renderer. Sending it as
+            // --cd to an SSH backend would ask it to trust the wrong folder.
+            cli.cwd = if self.active_ssh.is_some() {
+                draft.context.remote_cwd.clone()
+            } else {
+                Some(draft.cwd.to_path_buf())
+            };
         }
     }
 }

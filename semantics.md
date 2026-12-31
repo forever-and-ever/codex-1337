@@ -125,8 +125,17 @@ and activation separately. Never return service logs to the land.
 Only the operator-designated release land may propose a Codex channel
 switch. One decision covers the reviewed controller, grant publisher and
 workers together. Keep the previous release available for rollback.
-Active sessions finish on their original release. Selecting a release
+Active server work finishes on its original release. Selecting a release
 does not attest that the last worker has switched.
+
+An open Lands terminal follows only its desktop channel's selector.
+The supervisor pins the roster, transports and terminal for the window.
+At a quiet handoff the renderer may change; the selected installation,
+chat and custody of unsent input must not. A server version, label or
+checkpoint cannot choose an executable. Probe the selected snapshot
+before retiring the current writer. Defer while input cannot be retained.
+On failure keep the old writer or restore its checkpoint; never replay
+a submission or attach it to a different destination.
 
 Old conversations stay in their original store. Only an explicit operator
 transfer may import one. An ambiguous name, a writer, a conflicting

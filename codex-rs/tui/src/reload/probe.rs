@@ -16,9 +16,39 @@ use tokio::io::AsyncReadExt;
 pub(super) const BUDGET: Duration = Duration::from_secs(/*secs*/ 1);
 const MAX_OUTPUT: u64 = 256;
 
+/// The worker's path is a hint, never permission to run a program. Resolve
+/// the desktop's selector independently, including for manual recovery.
+async fn selected(candidate: &Path) -> io::Result<PathBuf> {
+    if !crate::controller::active() {
+        return tokio::fs::canonicalize(candidate).await;
+    }
+    let invalid = || io::Error::other("Not the selected Lands UI");
+    let running = codex_install_context::Distribution::running().ok_or_else(invalid)?;
+    let entry = running.entrypoint();
+    let root = Path::new("/opt/distributions");
+    let link = tokio::fs::read_link(root.join("switch/current")).await?;
+    let id = link
+        .to_str()
+        .and_then(|path| path.strip_prefix("../"))
+        .ok_or_else(invalid)?;
+    if id.len() != 64 || !id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        return Err(invalid());
+    }
+    let image = root.join(id).join("bin/codex-land");
+    if (candidate != entry && candidate != image)
+        || tokio::fs::canonicalize(&entry).await? != image
+        || !codex_install_context::Distribution::of(&image)?.is_some_and(|build| {
+            build.channel() == running.channel() && build.tui_revision().is_some()
+        })
+    {
+        return Err(invalid());
+    }
+    Ok(image)
+}
+
 pub(super) async fn admit(candidate: &Path, version: u32) -> io::Result<PathBuf> {
     let check = async {
-        let candidate = tokio::fs::canonicalize(candidate).await?;
+        let candidate = selected(candidate).await?;
         let (status, bytes) = query(&candidate, &["--checkpoint-versions"]).await?;
         if status.success() {
             let versions: Vec<u32> = serde_json::from_slice(&bytes).map_err(io::Error::other)?;
@@ -33,9 +63,12 @@ pub(super) async fn admit(candidate: &Path, version: u32) -> io::Result<PathBuf>
                 ));
             }
             if versions.contains(&version) {
+                if crate::controller::active() {
+                    return selected(&candidate).await;
+                }
                 return Ok(candidate);
             }
-        } else if version == LEGACY_CHECKPOINT {
+        } else if !crate::controller::active() && version == LEGACY_CHECKPOINT {
             let (status, bytes) = query(&candidate, &[]).await?;
             if status.success() && bytes == format!("{PROTOCOL}\n").as_bytes() {
                 return Ok(candidate);

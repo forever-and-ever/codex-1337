@@ -94,14 +94,19 @@ impl Receipts {
     pub(super) fn launch(&mut self, executable: &Path) {
         if let Some(a) = &mut self.current {
             a.stage = Stage::Launch;
-            // Installed bundle names end in the source revision. Never record a path.
+            // Record only a revision or a short Lands bundle digest, never a path.
             a.build = executable
                 .parent()
                 .and_then(Path::parent)
                 .and_then(Path::file_name)
                 .and_then(|name| name.to_str())
-                .and_then(|name| name.strip_prefix("codex-"))
-                .and_then(|name| name.rsplit('-').next())
+                .and_then(|name| {
+                    if name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                        Some(&name[..12])
+                    } else {
+                        name.strip_prefix("codex-")?.rsplit('-').next()
+                    }
+                })
                 .filter(|hash| {
                     (12..=40).contains(&hash.len()) && hash.bytes().all(|b| b.is_ascii_hexdigit())
                 })

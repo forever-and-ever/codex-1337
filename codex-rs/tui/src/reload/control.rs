@@ -125,6 +125,7 @@ pub(super) enum Response {
     State(Option<StatePayload>),
     Ok,
     Connected(u64),
+    Deferred,
     SshActionRequired(String),
     Error(String),
 }
@@ -213,9 +214,10 @@ pub(super) fn suspend(directory: &Path, generation: u64) -> io::Result<()> {
     match serde_json::from_slice(&bytes)? {
         Response::Ok => Ok(()),
         Response::Error(message) => Err(io::Error::other(message)),
-        Response::State(_) | Response::Connected(_) | Response::SshActionRequired(_) => {
-            Err(io::Error::other("Unexpected suspend response"))
-        }
+        Response::State(_)
+        | Response::Deferred
+        | Response::Connected(_)
+        | Response::SshActionRequired(_) => Err(io::Error::other("Unexpected suspend response")),
     }
 }
 

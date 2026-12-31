@@ -75,14 +75,16 @@ can read the imported conversation, including tool results and history.
 
 ## Try it
 
-The rehearsal runs two real app servers and a terminal controller. It
-creates temporary SSH keys and chat histories. A scripted Responses peer
+The rehearsal runs a terminal controller and two real app servers, one
+local and one over SSH. It tests automatic UI updates and recovery with
+temporary SSH keys and chat histories. A scripted Responses peer
 answers on each land's private loopback. No sign-in, sudo or running Codex
 service is needed. Quitting deletes both synthetic lands.
 
 Use Linux with unprivileged user namespaces, Bubblewrap, OpenSSH including
 `sshd`, Ncat, Git, a C compiler, Python 3.12+, `uv`, `mcp-depot`,
-`mcp-run` and `vauban`. The scripts use the Arch Linux system layout.
+`mcp-run` and Vauban (Depot grant or `vauban` on PATH). The scripts use
+the Arch Linux system layout.
 From the repository root:
 
 ~~~sh
@@ -128,7 +130,9 @@ a fallback to another backend.
 
 The controller trusts its desktop, terminal and installed software. It
 does not trust server text to launch a browser, run a local shell, enroll
-a backend or select an updater. Restart the controller to change releases.
+a backend or select an updater. An installed window picks up the desktop's
+selected UI after a pause in typing. Use `/reload` to request it immediately.
+The window keeps its original land roster. Reopen it to pick up new lands.
 Ordinary Codex and explicit Host sessions remain separate.
 
 ## Preferences

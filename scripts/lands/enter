@@ -167,11 +167,6 @@ case "$1" in
         config=$HOME/.config/codex-lands
         state=$HOME/.local/state/codex-lands
         user=$HOME/.codex
-        client=$here/bin/codex-land
-        if [[ -n ${LAND_DESKTOP:-} ]]; then
-            client=$here/../bin/codex-land
-            box+=(--ro-bind "$here/../distribution" /opt/distribution)
-        fi
         if [[ ! -f $user/preferences/config.toml ||
               ! $user/config.toml -ef $user/preferences/config.toml ||
               ! -L $user/config.toml || -L $user/preferences || -L $user/preferences/config.toml ]]; then
@@ -195,10 +190,28 @@ case "$1" in
             --ro-bind-try "$user/themes" /operator/profile/themes
             --ro-bind "$state/inbox" /inbox
             --size 134217728 --perms 0700 --tmpfs /operator/uploads
-            --ro-bind "$client" /opt/bin/codex-land
             --setenv CODEX_HOME /operator/profile
             --setenv TERM "$TERM" --setenv COLORTERM truecolor
         )
+        if [[ $here =~ ^/var/lib/codex-lands/channels/(production|staging)/([0-9a-f]{64})/libexec$ ]]; then
+            # Only this approved channel, never its siblings or incoming uploads.
+            client=/opt/distributions/${BASH_REMATCH[2]}/bin/codex-land
+            # A label edit must never redirect a retained draft. All renderer
+            # generations in this window read the same installation IDs.
+            exec 5<"$config/controller.json"
+            box+=(
+                --ro-bind "${here%/*/*}" /opt/distributions
+                --ro-bind-data 5 /etc/codex-lands/controller.json
+            )
+        else
+            client=$here/bin/codex-land
+            if [[ -n ${LAND_DESKTOP:-} ]]; then
+                client=$here/../bin/codex-land
+                box+=(--ro-bind "$here/../distribution" /opt/distribution)
+            fi
+            box+=(--ro-bind "$client" /opt/bin/codex-land)
+            client=/opt/bin/codex-land
+        fi
         if [[ -n ${LAND_DESKTOP:-} ]]; then
             [[ -S $LAND_DESKTOP/open && -O $LAND_DESKTOP/open ]]
             box+=(--ro-bind "$LAND_DESKTOP/open" /operator/open)
@@ -215,7 +228,7 @@ case "$1" in
                 box+=(--setenv SSH_CONNECTION "$SSH_CONNECTION")
             fi
         fi
-        set -- /opt/bin/codex-land "$@"
+        set -- "$client" "$@"
         ;;
     *) exit 64 ;;
 esac
