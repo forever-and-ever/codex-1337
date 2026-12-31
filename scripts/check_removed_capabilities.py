@@ -189,8 +189,10 @@ def main() -> int:
         failures.append("import crate restored to workspace")
     if "external-agent-migration" not in workspace.get("exclude", []):
         failures.append("import crate must stay excluded from workspace")
-    lock = (ROOT / "codex-rs/Cargo.lock").read_text()
-    if "codex-external-agent-migration" in lock:
+    with (ROOT / "codex-rs/Cargo.lock").open("rb") as lock:
+        packages = tomllib.load(lock)["package"]
+    names = {package["name"] for package in packages}
+    if "codex-external-agent-migration" in names:
         failures.append("import crate restored to Cargo.lock")
     for member in (
         "cloud-client",
@@ -200,11 +202,11 @@ def main() -> int:
     ):
         if member in workspace["members"]:
             failures.append(f"Codex Cloud crate restored to workspace: {member}")
-    if re.search(r'^name = "codex-cloud-(?:client|tasks[\w-]*)"$', lock, re.M):
+    if "codex-cloud-client" in names or any(name.startswith("codex-cloud-tasks") for name in names):
         failures.append("Codex Cloud crate restored to Cargo.lock")
-    if re.search(r'^name = "(?:codex-statsig|oai-statsig-rust-client)"$', lock, re.M):
+    if names & {"codex-statsig", "oai-statsig-rust-client"}:
         failures.append("Statsig remote gate client restored to Cargo.lock")
-    if re.search(r'^name = "codex-(?:git-attribution|utils-git-discovery)"$', lock, re.M):
+    if names & {"codex-git-attribution", "codex-utils-git-discovery"}:
         failures.append("Git attribution or workspace reporting crate restored")
     # The compatibility shim needs event types, never a transport, runtime or credential source.
     allowed = {
@@ -215,7 +217,7 @@ def main() -> int:
         "codex-utils-path-uri",
         "serde",
     }
-    for package in tomllib.loads(lock)["package"]:
+    for package in packages:
         if package["name"] == "codex-analytics":
             for dependency in package.get("dependencies", []):
                 if dependency.split()[0] not in allowed:
