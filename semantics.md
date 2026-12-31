@@ -247,6 +247,21 @@ signing key per land. No desktop signing or account-management credential
 enters the land. Every managed land may propose desktop installations,
 independent of Git. Only the designated release land may propose Codex.
 
+## No product telemetry
+
+For every installation, account and configuration, a product event causes
+no upload, deferred submission or capture for later delivery. This includes
+statistics derived from diffs. Local accounting and an operator fetching
+an account report do not authorize reporting activity.
+
+Changing the installation identifier, repository remotes, Git revision or
+working-tree status alone must not change a model request or tool metadata.
+This concerns implicit metadata, not content selected for the task (for
+example, the result of asking a tool for a diff). Permission to make an
+inference request does not authorize an accompanying analytics report.
+Private execution records stay local even when the corresponding tool
+result goes to a model. No remote setting supplies Git attribution policy.
+
 ## Internal data controls
 
 These laws govern the controlled backend. They supersede provider parity.

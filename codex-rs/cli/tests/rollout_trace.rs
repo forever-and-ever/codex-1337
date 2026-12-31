@@ -223,10 +223,7 @@ async fn accepted_output_survives_success_and_stream_failure() -> Result<()> {
                 .iter()
                 .any(|item| item["role"] == "user")
         );
-        assert_eq!(
-            request.headers["x-codex-inference-call-id"].to_str()?,
-            call.inference_call_id
-        );
+        assert!(!request.headers.contains_key("x-codex-inference-call-id"));
     }
     Ok(())
 }

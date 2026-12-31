@@ -845,6 +845,29 @@ Pick the skill or mention it as unquoted prose in your prompt (for example, “p
 
 The grant flows **downward** to existing and future subagents, farms and ordinary forks, never upward or sideways. Rewinding before the invocation does not remove it. Starting an unrelated thread starts clean. The server does not reconstruct grants or parentage from copied transcript text. Ephemeral threads keep grants in memory; the owning backend preserves them when it deletes a durable parent, but an independent process deleting that parent cannot notify an in-memory child. The grant controls which MCP methods the harness exposes and executes; it does not override ordinary tool disables, approval rules or sandboxing.
 
+## Outgoing data
+
+Product analytics and feedback uploads are absent, even with old opt-ins.
+Codex doesn't report edit counts or repository hashes, look up Git
+attribution preferences, or add a commit trailer instruction. Token
+accounting, activity charts and reload diagnostics stay local.
+
+- **Inference.** The provider receives instructions, conversation input,
+  attachments, tool definitions and results. That can include the working
+  directory, file contents and diffs. Requests can identify the client and
+  version, session, turn, parent thread and permission mode. Codex omits
+  the installation ID, automatic Git survey, extra tool inventory and
+  duplicate tool-call records from inference.
+- **Other model calls.** Summaries, workers, reviews and searches can send
+  context separately. See [Provider data](#provider-data) for routing.
+- **Accounts.** Login, token refresh, model lists, quota and billing reads
+  contact the relevant service. Some refresh in the background. Reset
+  checks and redemption use the enrolled account.
+- **Other destinations.** Standalone update checks contact GitHub unless
+  `check_for_update_on_startup` is off. Configured MCP servers, plugins,
+  hooks and commands can contact their own services. Direct page reads
+  contact the site.
+
 ## Provider data
 
 For untrusted text that needs public research, use

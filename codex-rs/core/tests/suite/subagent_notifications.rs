@@ -2797,13 +2797,7 @@ async fn multi_agent_v2_spawn_sends_agent_message_to_child(
         );
         assert_eq!(
             tool_call_metadata(parent_request.function_call_output(SPAWN_CALL_ID)),
-            json!({
-                "executed_tool_calls": [{
-                    "name": "wrangler_agents__spawn_agent",
-                    "arguments": serde_json::from_str::<Value>(&spawn_args)?,
-                }],
-                "tool_calls_complete": true,
-            }),
+            json!({}),
         );
     }
 

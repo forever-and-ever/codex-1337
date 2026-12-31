@@ -24,7 +24,6 @@ pub use client::turn_usage::ApiKeyTurnCost;
 pub use client::turn_usage::ApiKeyTurnCostStatus;
 pub use types::AccountEntry;
 pub use types::AccountsCheckResponse;
-pub use types::CodexUserSettingsResponse;
 pub use types::CodexWorkspaceMessage;
 pub use types::CodexWorkspaceMessageType;
 pub use types::CodexWorkspaceMessagesResponse;

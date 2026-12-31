@@ -34,10 +34,7 @@ impl Session {
     ) {
         let task_kind = task.kind();
         let mut task_result = async {
-            let on_admitted = || {
-                ctx.turn_metadata_state.admit_git_enrichment();
-                task.on_admitted(&ctx);
-            };
+            let on_admitted = || task.on_admitted(&ctx);
             let announce = async {
                 // Reviews forward the start of their delegate.
                 if task_kind != TaskKind::Review {

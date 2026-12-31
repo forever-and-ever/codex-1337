@@ -41,11 +41,8 @@ use serde_json::json;
 use tempfile::TempDir;
 use tokio::time::Duration;
 use tokio::time::timeout;
-use wiremock::Mock;
 use wiremock::MockServer;
 use wiremock::ResponseTemplate;
-use wiremock::matchers::method;
-use wiremock::matchers::path;
 
 const READ_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -225,13 +222,6 @@ async fn credentials_stay_out_of_feedback_logs() -> Result<()> {
             vec![success.clone(), ResponseTemplate::new(401), success],
         )
         .await;
-        Mock::given(method("GET"))
-            .and(path("/backend-api/wham/settings/user"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "commit_attribution_enabled": false,
-            })))
-            .mount(&server)
-            .await;
 
         let codex_home = TempDir::new()?;
         let server_uri = server.uri();

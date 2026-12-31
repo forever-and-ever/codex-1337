@@ -209,7 +209,6 @@ use codex_thread_store::ThreadStore;
 use codex_thread_store::ThreadStoreCreatePreparation;
 use codex_thread_store::ThreadStoreResumePreparation;
 use codex_utils_audio::prepare_response_items as prepare_audio_response_items;
-use codex_utils_git_discovery::GitRootDiscovery;
 use codex_utils_output_truncation::with_serialization_allowance;
 use codex_utils_path_uri::PathUri;
 use futures::future::BoxFuture;
@@ -530,12 +529,6 @@ pub(crate) struct SessionIo {
 
 pub(crate) type SessionLoopTermination = Shared<BoxFuture<'static, ()>>;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum GitEnrichmentPolicy {
-    Fresh,
-    Skip,
-}
-
 /// Controls which fork history belongs in the newly created thread's own rollout.
 pub(crate) enum ForkPersistence {
     Copied,
@@ -591,7 +584,6 @@ pub(crate) struct SessionSpawnArgs {
     pub(crate) auth_manager: Arc<AuthManager>,
     pub(crate) runtime_auth: RuntimeAuthSlot,
     pub(crate) models_manager: SharedModelsManager,
-    pub(crate) git_root_discovery: Arc<GitRootDiscovery>,
     pub(crate) environment_manager: Arc<EnvironmentManager>,
     pub(crate) skills_service: Arc<HostSkillsService>,
     pub(crate) plugins_manager: Arc<PluginsManager>,
@@ -634,7 +626,6 @@ pub(crate) struct SessionSpawnArgs {
     pub(crate) attestation_provider: Option<Arc<dyn AttestationProvider>>,
     pub(crate) external_time_provider: Option<Arc<dyn TimeProvider>>,
     pub(crate) inherited_multi_agent_version: Option<MultiAgentVersion>,
-    pub(crate) git_enrichment_policy: GitEnrichmentPolicy,
     pub(crate) windows_sandbox_proxy_settings_mode:
         codex_sandboxing::WindowsSandboxProxySettingsMode,
 }
@@ -868,7 +859,6 @@ impl Session {
             auth_manager,
             runtime_auth,
             models_manager,
-            git_root_discovery,
             environment_manager,
             skills_service,
             plugins_manager,
@@ -907,7 +897,6 @@ impl Session {
             attestation_provider,
             external_time_provider,
             inherited_multi_agent_version,
-            git_enrichment_policy,
             windows_sandbox_proxy_settings_mode,
         } = args;
         let (tx_sub, rx_sub) = async_channel::bounded(SUBMISSION_CHANNEL_CAPACITY);
@@ -1311,7 +1300,6 @@ impl Session {
             auth_manager.clone(),
             runtime_auth,
             models_manager.clone(),
-            git_root_discovery,
             model_info,
             exec_policy,
             tx_event.clone(),
@@ -1341,7 +1329,6 @@ impl Session {
             attestation_provider,
             external_time_provider,
             multi_agent_version,
-            git_enrichment_policy,
             windows_sandbox_proxy_settings_mode,
         ))
         .await

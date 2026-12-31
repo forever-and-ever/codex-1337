@@ -27,7 +27,6 @@ codex-workload-identity = { workspace = true }
 http = { workspace = true }
 oauth2 = { version = "5", default-features = false }
 once_cell = { workspace = true }
-os_info = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }

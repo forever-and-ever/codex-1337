@@ -46,7 +46,7 @@ use wiremock::matchers::path;
 const TEST_NAME: &str = "suite::runtime_auth::harness_shares_runtime_and_honors_thread_auth_config";
 
 #[tokio::test]
-async fn responds_with_persisted_installation_id_on_oauth_requests() -> Result<()> {
+async fn omits_installation_id_on_oauth_requests() -> Result<()> {
     use wiremock::matchers::header;
 
     skip_if_no_network!(Ok(()));
@@ -101,7 +101,7 @@ async fn responds_with_persisted_installation_id_on_oauth_requests() -> Result<(
         request
             .and(path(RESPONSES_PATH))
             .and(header("authorization", "Bearer Access Token"))
-            .and(header(INSTALLATION_HEADER, ID))
+            .and(|request: &wiremock::Request| !request.headers.contains_key(INSTALLATION_HEADER))
             .respond_with(response)
             .expect(1)
             .mount(&server)
@@ -125,21 +125,21 @@ async fn responds_with_persisted_installation_id_on_oauth_requests() -> Result<(
         responses::mount_sse_once_match(&server, path("/unauthenticated/responses"), sse).await;
     run_harness_through_proxy(
         &server,
-        "suite::runtime_auth::responds_with_persisted_installation_id_on_oauth_requests",
+        "suite::runtime_auth::omits_installation_id_on_oauth_requests",
         /*realtime_target*/ None,
     )
     .await?;
     let redirect = redirect.single_request();
     let unauthenticated = unauthenticated.single_request();
-    // The initial OAuth mock requires the ID; neither sensitive header crosses an origin.
     assert_eq!(redirect.header(INSTALLATION_HEADER), None);
     assert_eq!(redirect.header("authorization"), None);
     assert_eq!(unauthenticated.header(INSTALLATION_HEADER), None);
     assert_eq!(unauthenticated.header("authorization"), None);
     for request in [redirect, unauthenticated] {
-        assert_eq!(
-            request.body_json()["client_metadata"][INSTALLATION_HEADER],
-            ID
+        assert!(
+            request.body_json()["client_metadata"]
+                .get(INSTALLATION_HEADER)
+                .is_none()
         );
     }
     Ok(())
@@ -307,24 +307,12 @@ async fn harness_shares_runtime_and_honors_thread_auth_config() -> Result<()> {
                 Some(label)
             );
         }
-        match label {
-            Some(
-                "startup-disabled" | "catalog-dual" | "catalog-assertion" | "parent-dual"
-                | "child-assertion",
-            ) => {
-                let body = request.body_json();
-                let installation_id = body["client_metadata"][INSTALLATION_HEADER]
-                    .as_str()
-                    .expect("persisted installation ID");
-                assert_eq!(
-                    request.header(INSTALLATION_HEADER).as_deref(),
-                    Some(installation_id),
-                    "{label:?}"
-                );
-            }
-            Some("third-party") => assert_eq!(request.header(INSTALLATION_HEADER), None),
-            _ => {}
-        }
+        assert_eq!(request.header(INSTALLATION_HEADER), None);
+        assert!(
+            request.body_json()["client_metadata"]
+                .get(INSTALLATION_HEADER)
+                .is_none()
+        );
         let auth = request.header("authorization").unwrap();
         let proof = if expected_auth == "AgentAssertion " {
             assert!(request.header("x-openai-agent-assertion").is_none());

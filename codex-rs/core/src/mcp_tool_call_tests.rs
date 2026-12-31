@@ -15,7 +15,6 @@ use crate::session::turn_context::TurnEnvironment;
 use crate::state::ActiveTurn;
 use crate::test_support::models_manager_with_provider;
 use crate::turn_metadata::ExecutionMetadata;
-use codex_app_server_protocol as app_server_protocol;
 use codex_config::CONFIG_TOML_FILE;
 use codex_config::config_toml::ConfigToml;
 use codex_config::types::AppConfig;
@@ -1552,35 +1551,6 @@ async fn guardian_mcp_tool_call_request_meta_excludes_actor_confirmation_policy(
 }
 
 #[tokio::test]
-async fn mcp_tool_call_request_meta_includes_turn_started_at_unix_ms() {
-    let (_, turn_context) = make_session_and_context().await;
-    let turn_context = Arc::new(turn_context);
-    let step_context = StepContext::for_test(Arc::clone(&turn_context));
-    turn_context
-        .turn_metadata_state
-        .set_turn_started_at_unix_ms(/*turn_started_at_unix_ms*/ 1_700_000_000_123);
-
-    let meta = build_mcp_tool_call_request_meta(
-        &step_context,
-        "custom_server",
-        "call-custom",
-        /*metadata*/ None,
-        /*is_host_owned_apps*/ false,
-    )
-    .expect("custom servers should receive turn metadata");
-    let turn_metadata = meta
-        .get(crate::X_CODEX_TURN_METADATA_HEADER)
-        .expect("turn metadata should be present");
-
-    assert_eq!(
-        turn_metadata
-            .get("turn_started_at_unix_ms")
-            .and_then(serde_json::Value::as_i64),
-        Some(1_700_000_000_123)
-    );
-}
-
-#[tokio::test]
 async fn mcp_sandbox_cwd_uses_matching_server_environment_uri() -> anyhow::Result<()> {
     let (_, mut turn_context) = make_session_and_context().await;
     let secondary_cwd = PathUri::parse("file:///C:/remote/project")?;
@@ -2545,76 +2515,10 @@ fn accepted_elicitation_without_content_defaults_to_accept() {
 }
 
 #[tokio::test]
-async fn dispatched_mcp_approval_with_closed_response_is_classified_as_approval() {
-    use wiremock::matchers::method;
-    use wiremock::matchers::path;
-
-    let server = wiremock::MockServer::start().await;
-    wiremock::Mock::given(method("POST"))
-        .and(path("/codex/analytics-events/events"))
-        .respond_with(wiremock::ResponseTemplate::new(200))
-        .mount(&server)
-        .await;
-
-    let (mut session, turn_context, rx_event) = make_session_and_context_with_rx().await;
-    let client = codex_analytics::AnalyticsEventsClient::new(
-        crate::test_support::auth_manager_from_auth(
-            codex_login::CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        ),
-        server.uri(),
-        /*analytics_enabled*/ Some(true),
-    );
-    Arc::get_mut(&mut session)
-        .expect("session should be uniquely owned")
-        .services
-        .analytics_events_client = client.clone();
+async fn dispatched_mcp_approval_with_closed_response_aborts() {
+    let (session, turn_context, rx_event) = make_session_and_context_with_rx().await;
     *session.active_turn.lock().await = Some(ActiveTurn::default());
-
     let call_id = "modern-missing-response";
-    let thread_id = session.thread_id.to_string();
-    let turn_id = turn_context.sub_id.clone();
-    client.track_initialize(
-        /*connection_id*/ 1,
-        app_server_protocol::InitializeParams::default(),
-        "test-client".to_string(),
-        codex_analytics::AppServerRpcTransport::Stdio,
-    );
-    let response = serde_json::from_value(serde_json::json!({
-        "thread": {
-            "id": thread_id, "sessionId": thread_id, "preview": "", "ephemeral": false,
-            "modelProvider": "openai", "createdAt": 1, "updatedAt": 1,
-            "status": {"type": "idle"}, "cwd": &turn_context.config.cwd,
-            "cliVersion": "0.0.0", "source": "exec", "turns": [],
-        },
-        "model": "test-model", "modelProvider": "openai", "cwd": &turn_context.config.cwd,
-        "approvalPolicy": "on-request", "approvalsReviewer": "user",
-        "sandbox": {"type": "dangerFullAccess"},
-    }))
-    .expect("thread-start response should deserialize");
-    client.track_response(
-        /*connection_id*/ 1,
-        app_server_protocol::RequestId::Integer(1),
-        &app_server_protocol::ClientResponsePayload::ThreadStart(response),
-    );
-    client.track_notification(&app_server_protocol::ServerNotification::TurnStarted(
-        serde_json::from_value(serde_json::json!({
-            "threadId": thread_id,
-            "turn": {"id": turn_id, "items": [], "status": "inProgress"},
-        }))
-        .expect("turn-started notification should deserialize"),
-    ));
-    let mut item = serde_json::json!({
-        "type": "mcpToolCall", "id": call_id, "server": "calendar", "tool": "send",
-        "status": "inProgress", "arguments": {},
-        "appContext": {"connectorId": "calendar"},
-    });
-    client.track_notification(&app_server_protocol::ServerNotification::ItemStarted(
-        serde_json::from_value(serde_json::json!({
-            "threadId": thread_id, "turnId": turn_id, "startedAtMs": 1, "item": item,
-        }))
-        .expect("item-started notification should deserialize"),
-    ));
-
     let action = ApprovalAction::McpToolCall {
         id: call_id.to_string(),
         environment_id: test_environment_id(&turn_context).to_owned(),
@@ -2663,40 +2567,6 @@ async fn dispatched_mcp_approval_with_closed_response_is_classified_as_approval(
             source: ApprovalResolutionSource::User,
             cancellation_reason: Some(McpApprovalCancellationReason::Interrupted),
         }
-    );
-
-    item["status"] = serde_json::json!("failed");
-    client.track_notification(&app_server_protocol::ServerNotification::ItemCompleted(
-        serde_json::from_value(serde_json::json!({
-            "threadId": thread_id, "turnId": turn_id, "completedAtMs": 2, "item": item,
-        }))
-        .expect("item-completed notification should deserialize"),
-    ));
-    client.flush().await;
-    let events = server
-        .received_requests()
-        .await
-        .expect("analytics requests should be recorded")
-        .into_iter()
-        .flat_map(|request| {
-            serde_json::from_slice::<serde_json::Value>(&request.body)
-                .expect("analytics request should deserialize")["events"]
-                .as_array()
-                .expect("analytics events should be an array")
-                .clone()
-        })
-        .collect::<Vec<_>>();
-    let mcp_events = events
-        .iter()
-        .filter(|event| {
-            event["event_type"] == "codex_mcp_tool_call_event"
-                && event["event_params"]["item_id"] == call_id
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(mcp_events.len(), 1);
-    assert_eq!(
-        mcp_events[0]["event_params"]["elicitation_type"],
-        "approval"
     );
 }
 

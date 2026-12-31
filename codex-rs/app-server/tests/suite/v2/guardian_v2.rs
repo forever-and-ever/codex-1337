@@ -67,9 +67,7 @@ use tokio::net::TcpListener;
 use tokio::sync::Notify;
 use tokio::time::timeout;
 
-use super::analytics::captured_analytics_events;
-use super::analytics::mount_analytics_capture;
-use super::analytics::wait_for_matching_analytics_event;
+use super::local_usage::mount_test_account;
 use super::mcp_tool::TEST_SERVER_NAME;
 use super::mcp_tool::TEST_TOOL_NAME;
 use super::mcp_tool::start_mcp_server;
@@ -355,6 +353,35 @@ fn sync_review_fragments(request: &Value) -> Vec<&str> {
         .filter_map(|part| part["text"].as_str())
         .filter(|text| text.starts_with("<guardian_sync_review>"))
         .collect()
+}
+
+async fn wait_for_classifications(
+    app_server: &mut TestAppServer,
+    thread_id: &str,
+    count: usize,
+) -> Result<Vec<String>> {
+    timeout(TIMEOUT, async {
+        loop {
+            let response = app_server
+                .read_flight_recorder(FlightRecorderReadParams {
+                    thread_id: Some(thread_id.to_owned()),
+                    target_prefix: Some("codex_guardian_v2::async_scorer".to_owned()),
+                    ..Default::default()
+                })
+                .await?;
+            let logs = response
+                .records
+                .into_iter()
+                .map(|record| record.text)
+                .filter(|line| line.contains("Guardian V2 classification result"))
+                .collect::<Vec<_>>();
+            if logs.len() >= count {
+                return anyhow::Ok(logs);
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await?
 }
 
 async fn wait_for_luna_request(state: &MockResponsesState, index: usize) -> Result<Value> {
@@ -840,8 +867,8 @@ async fn guardian_v2_routes_scoped_tool_approvals(
     let (mcp_server_url, mcp_server_handle) = start_mcp_server(sensitive_action).await?;
 
     let codex_home = TempDir::new()?;
-    let analytics_server = responses::start_mock_server().await;
-    mount_analytics_capture(&analytics_server, codex_home.path()).await?;
+    let account_server = responses::start_mock_server().await;
+    mount_test_account(&account_server, codex_home.path()).await?;
     let mixed_evidence = matches!(transcript_content, TranscriptContent::MixedEvidence);
     let root_skill = if matches!(lifecycle, ThreadLifecycle::RootTrustedSkill) || mixed_evidence {
         let path = codex_home.path().join("skills/root-trusted/SKILL.md");
@@ -935,7 +962,7 @@ max_section_entry_tokens = 8000"#
         .with_approval_policy("on-request")
         .with_root_config(&format!(
             "{reviewer_config}\nchatgpt_base_url = \"{}\"",
-            analytics_server.uri(),
+            account_server.uri(),
         ))
         .with_extra_config(&format!(
             "[mcp_servers.{server_name}]\nurl = \"{mcp_server_url}/mcp\"\ndefault_tools_approval_mode = \"{tool_approval_mode}\"\n\n[analytics]\nenabled = true\n\n[features.guardianv2]\nenabled = true{classifier_config}{guardian_scope_config}"
@@ -1247,12 +1274,9 @@ max_section_entry_tokens = 8000"#
                 .await??;
         }
         responses_state.allow_luna.notify_one();
-        wait_for_matching_analytics_event(&analytics_server, TIMEOUT, |event| {
-            event["event_type"] == "codex_guardian_v2_classification"
-                && event["event_params"]["thread_id"] == reviewed_thread_id
-                && event["event_params"]["item_id"] == "guardian-action-0"
-        })
-        .await?;
+        if !late_root_restriction && !matches!(risk, GuardianRisk::InvalidResponse) {
+            wait_for_classifications(&mut app_server, &reviewed_thread_id, 1).await?;
+        }
         if late_root_restriction {
             responses_state.allow_guardian_review.notify_one();
         } else {
@@ -1787,30 +1811,7 @@ max_section_entry_tokens = 8000"#
         // still be attributed to that thread: a per-thread flight-recorder query is how a wedged
         // or misbehaving thread is diagnosed. The target keeps each poll's response small; the
         // harness echoes every message it reads.
-        let logs = timeout(TIMEOUT, async {
-            loop {
-                let response = app_server
-                    .read_flight_recorder(FlightRecorderReadParams {
-                        thread_id: Some(reviewed_thread_id.clone()),
-                        target_prefix: Some("codex_guardian_v2::async_scorer".to_owned()),
-                        ..Default::default()
-                    })
-                    .await?;
-                let logs = response
-                    .records
-                    .into_iter()
-                    .map(|record| record.text)
-                    .collect::<Vec<_>>();
-                if logs
-                    .iter()
-                    .any(|line| line.contains("Guardian V2 classification result"))
-                {
-                    return anyhow::Ok(logs);
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-        })
-        .await??;
+        let logs = wait_for_classifications(&mut app_server, &reviewed_thread_id, 1).await?;
         let expected = [
             "Guardian V2 classification result".to_owned(),
             "call_id=guardian-action-0".into(),
@@ -1828,12 +1829,7 @@ max_section_entry_tokens = 8000"#
 
     if matches!(lifecycle, ThreadLifecycle::RequiredModelSwitch) {
         // Both MCP actions have low scores; the sandboxed exec must still receive full review.
-        wait_for_matching_analytics_event(&analytics_server, TIMEOUT, |event| {
-            event["event_type"] == "codex_guardian_v2_classification"
-                && event["event_params"]["thread_id"] == reviewed_thread_id
-                && event["event_params"]["item_id"] == "guardian-action-1"
-        })
-        .await?;
+        wait_for_classifications(&mut app_server, &reviewed_thread_id, 2).await?;
         // Continue without new user input so authorization changes cannot invalidate the score.
         // Only the required-model check should prevent cached approval of the sandboxed command.
         let request_id = app_server
@@ -2056,18 +2052,6 @@ max_section_entry_tokens = 8000"#
         && matches!(scope, GuardianToolScope::AllTools)
         && sensitive_action.is_none()
     {
-        if classifier_in_scope {
-            wait_for_matching_analytics_event(&analytics_server, TIMEOUT, |event| {
-                event["event_type"] == "codex_guardian_v2_classification"
-                    && event["event_params"]["item_id"] == "guardian-action-0"
-            })
-            .await?;
-        }
-        let turn = wait_for_matching_analytics_event(&analytics_server, TIMEOUT, |event| {
-            event["event_type"] == "codex_turn_event"
-                && event["event_params"]["thread_id"] == reviewed_thread_id
-        })
-        .await?;
         timeout(TIMEOUT, app_server.shutdown_gracefully()).await??;
         if matches!(review_outcome, ReviewOutcome::Deny) {
             // Denied calls have no backend response, but their runtime result must
@@ -2129,61 +2113,6 @@ max_section_entry_tokens = 8000"#
                 None
             ),
         );
-        let events = captured_analytics_events(&analytics_server).await;
-        let turn = &turn["event_params"];
-        assert_eq!(turn["guardian_v2_enabled"], classifier_in_scope);
-        let classification = events.iter().find(|event| {
-            event["event_type"] == "codex_guardian_v2_classification"
-                && event["event_params"]["item_id"] == "guardian-action-0"
-        });
-        assert_eq!(classification.is_some(), classifier_in_scope);
-        if let Some(event) = classification {
-            let params = &event["event_params"];
-            let requests = responses_state.luna_requests.lock().expect("Luna requests");
-            let request_turn_id = requests[0]["client_metadata"]["turn_id"]
-                .as_str()
-                .expect("classifier request turn ID");
-            assert_eq!(params["classifier_turn_id"], request_turn_id);
-            assert_eq!(
-                json!([params["outcome"], params["risk_level"]]),
-                match risk {
-                    GuardianRisk::Low | GuardianRisk::LowWithStreamFailure =>
-                        json!(["success", "low"]),
-                    GuardianRisk::Threshold | GuardianRisk::High => json!(["success", "high"]),
-                    GuardianRisk::InvalidResponse => json!(["failure", null]),
-                }
-            );
-        }
-        let approvals = events
-            .iter()
-            .filter(|event| event["event_type"] == "codex_guardian_v2_fast_decision")
-            .collect::<Vec<_>>();
-        assert_eq!(
-            approvals.len(),
-            usize::from(classifier_in_scope && matches!(risk, GuardianRisk::Low))
-        );
-        for event in classification.into_iter().chain(approvals) {
-            let params = &event["event_params"];
-            for key in [
-                "session_id",
-                "thread_id",
-                "turn_id",
-                "model",
-                "app_server_client",
-                "runtime",
-                "thread_source",
-                "subagent_source",
-                "parent_thread_id",
-            ] {
-                assert_eq!(params[key], turn[key], "{key}");
-            }
-            if event["event_type"] == "codex_guardian_v2_fast_decision" {
-                assert_eq!(
-                    json!([params["item_id"], params["decision"]]),
-                    json!(["guardian-action-1", "approved"])
-                );
-            }
-        }
     }
 
     mcp_server_handle.abort();

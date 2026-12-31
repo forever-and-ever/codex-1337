@@ -57,7 +57,6 @@ codex-exec-server = { workspace = true }
 codex-extension-api = { workspace = true }
 codex-features = { workspace = true }
 codex-multi-env-copy-file = { workspace = true }
-codex-git-attribution = { workspace = true }
 codex-guardian-v2 = { workspace = true }
 codex-guardian-v3 = { workspace = true }
 codex-git-utils = { workspace = true }

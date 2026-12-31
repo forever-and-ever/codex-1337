@@ -1496,14 +1496,6 @@ async fn read_http_request(listener: &TcpListener) -> Result<HttpRequest> {
             respond_with_json(reader.into_inner(), serde_json::json!({ "models": [] })).await?;
             continue;
         }
-        if request_line.starts_with("GET /backend-api/wham/settings/user ") {
-            respond_with_json(
-                reader.into_inner(),
-                serde_json::json!({ "commit_attribution_enabled": false }),
-            )
-            .await?;
-            continue;
-        }
 
         return Ok(HttpRequest {
             request_line,

@@ -1736,36 +1736,10 @@ async fn captured_model_replans_tools_and_retains_the_issuing_request_router() -
             )
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
-    assert_eq!(
+    assert!(
         metadata
             .iter()
-            .map(|metadata| {
-                metadata["tool_namespaces_info"]["functions"]["functions"]
-                    .get("apply_patch")
-                    .is_some()
-            })
-            .collect::<Vec<_>>(),
-        vec![false, true, false],
-    );
-    assert_eq!(
-        metadata
-            .iter()
-            .map(|metadata| {
-                ["exec_command", "write_stdin"]
-                    .into_iter()
-                    .filter(|name| {
-                        metadata["tool_namespaces_info"]["functions"]["functions"]
-                            .get(*name)
-                            .is_some()
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect::<Vec<_>>(),
-        vec![
-            vec!["exec_command", "write_stdin"],
-            vec![],
-            vec!["exec_command", "write_stdin"]
-        ],
+            .all(|value| value.get("tool_namespaces_info").is_none())
     );
     assert!(
         requests[2]["input"]

@@ -690,7 +690,7 @@ impl ResponseItem {
         }
     }
 
-    /// Returns warehouse-only attempted-tool metadata for any supported item variant.
+    /// Local call evidence for any supported item variant.
     pub fn executed_tool_call_metadata(&self) -> Option<&InternalChatMessageMetadataPassthrough> {
         self.internal_chat_message_metadata_passthrough()
     }

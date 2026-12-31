@@ -119,16 +119,13 @@ use core_test_support::wait_for_mcp_server;
 use pretty_assertions::assert_eq;
 use serde_json::Value;
 use serde_json::json;
-use sha1::Digest;
 use tempfile::TempDir;
 use test_case::test_case;
 use tokio::time::Duration;
-use tokio::time::Instant;
 use toml::toml;
 use tracing::Level;
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_test::internal::MockWriter;
-use wiremock::MockServer;
 
 #[path = "skills_extension/cloud_skill_tests.rs"]
 mod cloud_skill_tests;
@@ -380,25 +377,6 @@ fn catalog_extensions(
     }
     install_with_providers(&mut extensions, providers, catalog_skills_config);
     (Arc::new(extensions.build()), event_rx)
-}
-
-async fn wait_for_analytics_events(
-    server: &MockServer,
-    event_type: &str,
-    expected_count: usize,
-) -> Vec<Value> {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    loop {
-        let events = responses::received_analytics_events(server, event_type).await;
-        if events.len() >= expected_count {
-            return events;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "timed out waiting for {event_type} analytics"
-        );
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
 }
 
 fn configure_catalog_test(config: &mut Config) {
@@ -2521,7 +2499,7 @@ async fn explicit_executor_skill_prompt_rejects_oversized_resource() -> Result<(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn executor_skill_invocation_is_environment_scoped_and_deduplicated() -> Result<()> {
+async fn executor_skill_invocation_is_environment_scoped() -> Result<()> {
     skip_if_remote!(Ok(()), "executor fixture uses a host-local skill path");
     skip_if_no_network!(Ok(()));
 
@@ -2612,16 +2590,6 @@ async fn executor_skill_invocation_is_environment_scoped_and_deduplicated() -> R
                 "command output: {output}"
             );
         }
-
-        let events =
-            wait_for_analytics_events(&server, "skill_invocation", /*expected_count*/ 1).await;
-        assert_eq!(events.len(), 1, "executor skill should be counted once");
-        assert_eq!(events[0]["skill_name"], "selected-environment-skill");
-        assert_eq!(
-            events[0]["skill_id"],
-            format!("{:x}", sha1::Sha1::digest(SELECTED_RESOURCE.as_bytes()))
-        );
-        assert_eq!(events[0]["event_params"]["invoke_type"], "implicit");
 
         Ok(())
     })
@@ -3721,17 +3689,6 @@ async fn production_turn_uses_provider_host_catalog_and_core_snapshot_injection(
     let user_text = request.message_input_texts("user").join("\n");
     assert!(user_text.contains(&snapshot_contents));
     assert!(!user_text.contains(provider_contents));
-    let app_mentioned_events =
-        wait_for_analytics_events(&server, "codex_app_mentioned", /*expected_count*/ 1).await;
-    let app_mentioned_event = &app_mentioned_events[0];
-    assert_eq!(
-        app_mentioned_event["event_params"]["connector_id"],
-        "calendar"
-    );
-    assert_eq!(
-        app_mentioned_event["event_params"]["invoke_type"],
-        "explicit"
-    );
     Ok(())
 }
 

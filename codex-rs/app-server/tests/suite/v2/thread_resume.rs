@@ -61,7 +61,6 @@ use codex_app_server_protocol::ThreadResumeParams;
 use codex_app_server_protocol::ThreadResumeResponse;
 use codex_app_server_protocol::ThreadSettingsUpdateParams;
 use codex_app_server_protocol::ThreadSettingsUpdateResponse;
-use codex_app_server_protocol::ThreadSource;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_app_server_protocol::ThreadStartResponse;
 use codex_app_server_protocol::ThreadStatus;
@@ -153,12 +152,6 @@ use wiremock::MockServer;
 use wiremock::ResponseTemplate;
 use wiremock::matchers::method;
 use wiremock::matchers::path;
-
-use super::analytics::assert_basic_thread_initialized_event;
-use super::analytics::mount_analytics_capture;
-use super::analytics::thread_initialized_event;
-use super::analytics::wait_for_analytics_payload;
-use super::analytics::wait_for_matching_analytics_event;
 
 #[path = "thread_resume_account_tests.rs"]
 mod account_tests;
@@ -2414,166 +2407,6 @@ fn write_dev_permission_config(
         .with_root_config("default_permissions = \":danger-full-access\"")
         .with_extra_config(&format!("[permissions.dev]\nextends = \"{dev_extends}\""))
         .write(codex_home)
-}
-
-#[tokio::test]
-async fn thread_resume_tracks_thread_initialized_analytics() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .with_root_config(&format!(r#"chatgpt_base_url = "{}""#, server.uri()))
-        .write(codex_home.path())?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
-
-    let conversation_id = create_fake_rollout(
-        codex_home.path(),
-        "2025-01-05T12-00-00",
-        "2025-01-05T12:00:00Z",
-        "Saved user message",
-        Some("mock_provider"),
-        /*git_info*/ None,
-    )?;
-    set_session_meta_on_fake_rollout(
-        codex_home.path(),
-        "2025-01-05T12-00-00",
-        &conversation_id,
-        "user",
-        "codex_work_desktop",
-    )?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let resume_id = mcp
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: conversation_id,
-            ..Default::default()
-        })
-        .await?;
-    let ThreadResumeResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
-    assert!(
-        !thread.session_id.is_empty(),
-        "session id should not be empty"
-    );
-    assert_eq!(thread.thread_source, Some(ThreadSource::User));
-
-    let payload = wait_for_analytics_payload(&server, DEFAULT_READ_TIMEOUT).await?;
-    let event = thread_initialized_event(&payload)?;
-    assert_basic_thread_initialized_event(
-        event,
-        &thread.id,
-        &thread.session_id,
-        "codex_work_desktop",
-        "gpt-5.4",
-        "resumed",
-        "user",
-    );
-    assert_eq!(event["event_params"]["thread_source"], "user");
-    Ok(())
-}
-
-#[tokio::test]
-async fn thread_resume_running_thread_tracks_thread_originator_in_analytics() -> Result<()> {
-    let server = create_mock_responses_server_repeating_assistant("Done").await;
-
-    let codex_home = TempDir::new()?;
-    mock_responses_config(&server.uri())
-        .with_root_config(&format!(r#"chatgpt_base_url = "{}""#, server.uri()))
-        .write(codex_home.path())?;
-    mount_analytics_capture(&server, codex_home.path()).await?;
-
-    let mut mcp = TestAppServer::builder()
-        .with_codex_home(codex_home.path())
-        .without_managed_config()
-        .build_initialized()
-        .await?;
-
-    let start_id = mcp
-        .send_thread_start_request_with_auto_env(ThreadStartParams {
-            model: Some("mock-model".to_string()),
-            thread_source: Some(ThreadSource::User),
-            service_name: Some("codex_work_desktop".to_string()),
-            ..Default::default()
-        })
-        .await?;
-    let ThreadStartResponse { thread, .. } =
-        timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(start_id)).await??;
-
-    let turn_id = mcp
-        .send_turn_start_request(TurnStartParams {
-            thread_id: thread.id.clone(),
-            client_user_message_id: None,
-            input: vec![UserInput::Text {
-                text: "materialize rollout".to_string(),
-                text_elements: Vec::new(),
-            }],
-            ..Default::default()
-        })
-        .await?;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_response_message(RequestId::Integer(turn_id)),
-    )
-    .await??;
-    timeout(
-        DEFAULT_READ_TIMEOUT,
-        mcp.read_stream_until_notification_message("turn/completed"),
-    )
-    .await??;
-
-    let resume_id = mcp
-        .send_thread_resume_request(ThreadResumeParams {
-            thread_id: thread.id.clone(),
-            exclude_turns: true,
-            ..Default::default()
-        })
-        .await?;
-    let ThreadResumeResponse {
-        thread: resumed, ..
-    } = timeout(DEFAULT_READ_TIMEOUT, mcp.read_response(resume_id)).await??;
-
-    let event = wait_for_matching_analytics_event(&server, DEFAULT_READ_TIMEOUT, |event| {
-        event["event_type"] == "codex_thread_initialized"
-            && event["event_params"]["thread_id"] == resumed.id
-            && event["event_params"]["initialization_mode"] == "resumed"
-    })
-    .await?;
-    assert_basic_thread_initialized_event(
-        &event,
-        &resumed.id,
-        &resumed.session_id,
-        "codex_work_desktop",
-        "mock-model",
-        "resumed",
-        "user",
-    );
-    Ok(())
-}
-
-fn set_session_meta_on_fake_rollout(
-    codex_home: &std::path::Path,
-    filename_ts: &str,
-    thread_id: &str,
-    thread_source: &str,
-    originator: &str,
-) -> Result<()> {
-    let path = rollout_path(codex_home, filename_ts, thread_id);
-    let contents = std::fs::read_to_string(&path)?;
-    let mut lines = contents.lines();
-    let session_meta = lines
-        .next()
-        .ok_or_else(|| anyhow::anyhow!("fake rollout missing session meta"))?;
-    let mut session_meta: serde_json::Value = serde_json::from_str(session_meta)?;
-    session_meta["payload"]["thread_source"] = serde_json::json!(thread_source);
-    session_meta["payload"]["originator"] = serde_json::json!(originator);
-    let remaining = lines.collect::<Vec<_>>().join("\n");
-    std::fs::write(&path, format!("{session_meta}\n{remaining}\n"))?;
-    Ok(())
 }
 
 #[tokio::test]

@@ -263,6 +263,26 @@ pub struct PromptCacheOptions {
     pub ttl: PromptCacheTtl,
 }
 
+// Request builders project local evidence away before caching. Keep the same rule at
+// serialization for callers constructing HTTP requests or WebSocket frames directly.
+fn serialize_model_input<S: serde::Serializer>(
+    input: &[ResponseItem],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if input.iter().any(|item| {
+        item.executed_tool_call_metadata().is_some_and(|metadata| {
+            metadata.executed_tool_calls.is_some()
+                || metadata.cell_id.is_some()
+                || metadata.tool_calls_complete.is_some()
+        })
+    }) {
+        return Err(serde::ser::Error::custom(
+            "local tool record in model input",
+        ));
+    }
+    input.serialize(serializer)
+}
+
 #[derive(Debug, Serialize, Clone, PartialEq)]
 pub struct ResponsesApiRequest {
     // Keep routing fields first: serde serializes struct fields in declaration order, and
@@ -274,6 +294,7 @@ pub struct ResponsesApiRequest {
     /// OpenRouter owns both the endpoint filter and the completion reservation.
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub openrouter: Option<crate::openrouter::OpenRouterRouting>,
+    #[serde(serialize_with = "serialize_model_input")]
     pub input: Vec<ResponseItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<ResponsesApiTools>,
@@ -334,6 +355,7 @@ pub struct ResponseCreateWsRequest<'a> {
     pub service_tier: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous_response_id: Option<String>,
+    #[serde(serialize_with = "serialize_model_input")]
     pub input: &'a [ResponseItem],
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tools: Option<&'a RawValue>,

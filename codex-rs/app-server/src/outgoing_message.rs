@@ -286,9 +286,6 @@ impl ThreadScopedOutgoingMessageSender {
     }
 
     pub(crate) async fn send_server_notification(&self, notification: ServerNotification) {
-        self.outgoing
-            .analytics_events_client
-            .track_notification(&notification);
         if self.connection_ids.is_empty() {
             return;
         }
@@ -1020,15 +1017,6 @@ impl OutgoingMessageSender {
     }
 
     pub(crate) async fn send_server_notification(&self, notification: ServerNotification) {
-        if matches!(
-            notification,
-            ServerNotification::ThreadArchived(_)
-                | ServerNotification::ThreadClosed(_)
-                | ServerNotification::ThreadUnarchived(_)
-        ) {
-            self.analytics_events_client
-                .track_notification(&notification);
-        }
         self.send_server_notification_to_connections(&[], notification)
             .await;
     }

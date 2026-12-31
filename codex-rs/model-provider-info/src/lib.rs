@@ -239,8 +239,7 @@ pub struct ModelProviderInfo {
     /// Whether this provider supports the standalone web-search endpoint.
     #[serde(default)]
     pub supports_standalone_web_search: bool,
-    /// Runtime-only opt-in for internal metadata, independent of the destination check.
-    /// This cannot be loaded from or written to serialized provider configuration.
+    /// Legacy field. No provider can opt into private tool records.
     #[serde(
         default,
         skip_serializing,

@@ -1516,28 +1516,11 @@ name = "codex-analytics"
 version = "0.180.0"
 dependencies = [
  "codex-app-server-protocol",
- "codex-features",
- "codex-git-utils",
- "codex-http-client",
- "codex-login",
- "codex-model-provider",
- "codex-model-provider-info",
  "codex-plugin",
  "codex-plugin-archive-verification",
  "codex-protocol",
- "codex-runtime-agent-instance",
- "codex-state",
- "codex-utils-absolute-path",
  "codex-utils-path-uri",
- "http",
- "os_info",
- "pretty_assertions",
  "serde",
- "serde_json",
- "sha1 0.10.6",
- "tokio",
- "tracing",
- "wiremock",
 ]
 
 [[package]]
@@ -1626,7 +1609,6 @@ dependencies = [
  "codex-file-search",
  "codex-file-watcher",
  "codex-flight-recorder",
- "codex-git-attribution",
  "codex-git-utils",
  "codex-guardian-v2",
  "codex-guardian-v3",
@@ -2100,7 +2082,6 @@ dependencies = [
  "codex-execpolicy",
  "codex-extension-api",
  "codex-features",
- "codex-git-attribution",
  "codex-git-utils",
  "codex-history",
  "codex-home",
@@ -2522,7 +2503,6 @@ dependencies = [
  "codex-utils-cached-str",
  "codex-utils-cargo-bin",
  "codex-utils-critical-path",
- "codex-utils-git-discovery",
  "codex-utils-head-tail-buffer",
  "codex-utils-home-dir",
  "codex-utils-image",
@@ -3037,23 +3017,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "codex-git-attribution"
-version = "0.180.0"
-dependencies = [
- "codex-backend-client",
- "codex-extension-api",
- "codex-features",
- "codex-http-client",
- "codex-login",
- "codex-model-provider",
- "codex-runtime-agent-instance",
- "serde_json",
- "tokio",
- "tokio-util",
- "wiremock",
-]
-
-[[package]]
 name = "codex-git-trust"
 version = "0.180.0"
 dependencies = [
@@ -3510,7 +3473,6 @@ dependencies = [
  "keyring",
  "oauth2",
  "once_cell",
- "os_info",
  "pretty_assertions",
  "rand 0.9.3",
  "regex-lite",
@@ -4328,7 +4290,6 @@ dependencies = [
  "codex-code-mode",
  "codex-protocol",
  "codex-tool-call-id",
- "http",
  "pretty_assertions",
  "serde",
  "serde_json",
@@ -4936,19 +4897,6 @@ name = "codex-utils-fuzzy-match"
 version = "0.180.0"
 dependencies = [
  "nucleo",
-]
-
-[[package]]
-name = "codex-utils-git-discovery"
-version = "0.180.0"
-dependencies = [
- "codex-git-utils",
- "codex-utils-absolute-path",
- "futures",
- "pretty_assertions",
- "tempfile",
- "tokio",
- "tracing",
 ]
 
 [[package]]

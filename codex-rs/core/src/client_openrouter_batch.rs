@@ -369,9 +369,6 @@ pub(crate) async fn park(sess: &Session, turn_id: &str) -> Result<bool> {
             .ok_or_else(|| fatal("parked task missing"))?;
         drop(task.outcome_handoff);
         task.cancellation_token.cancel();
-        task.turn_context
-            .turn_metadata_state
-            .cancel_git_enrichment_task();
         task.handle.abort();
         drop(guard);
         (turn, task.handle)

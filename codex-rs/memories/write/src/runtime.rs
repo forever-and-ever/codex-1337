@@ -15,7 +15,6 @@ use codex_core::TurnStartOptions;
 use codex_core::config::Config;
 use codex_core::content_items_to_text;
 use codex_core::detached_memory_responses_metadata;
-use codex_core::resolve_installation_id;
 use codex_features::Feature;
 use codex_login::auth::AgentIdentityAuthPolicy;
 use codex_login::auth_env_telemetry::collect_auth_env_telemetry;
@@ -246,11 +245,7 @@ impl MemoryStartupContext {
         config: &Config,
         prompt: Prompt,
         context: &StageOneRequestContext,
-        mut git_probe: tokio::task::JoinSet<
-            Option<(std::path::PathBuf, codex_git_utils::GitWorktreeStatus)>,
-        >,
     ) -> anyhow::Result<(String, Option<TokenUsage>)> {
-        let installation_id = resolve_installation_id(&config.codex_home).await?;
         let config_snapshot = self.thread.config_snapshot().await;
         let session_source = config_snapshot.session_source;
         let session_id = SessionId::from(self.thread_id);
@@ -280,9 +275,7 @@ impl MemoryStartupContext {
 
         let mut client_session = model_client.new_session();
         let window_id = format!("{}:0", self.thread_id);
-        let mut responses_metadata = detached_memory_responses_metadata(
-            &self.thread_manager,
-            installation_id,
+        let responses_metadata = detached_memory_responses_metadata(
             session_id_string,
             self.thread_id.to_string(),
             window_id,
@@ -290,12 +283,7 @@ impl MemoryStartupContext {
             &config.cwd,
             &config_snapshot.permission_profile,
             /*sandbox*/ None,
-        )
-        .await;
-        if let Some(Ok(Some((root, observed)))) = git_probe.try_join_next() {
-            responses_metadata.apply_memory_git_change_observation(&root, observed);
-        }
-        drop(git_probe);
+        );
         #[expect(
             clippy::disallowed_methods,
             reason = "Separate memory extraction request"

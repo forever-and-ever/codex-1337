@@ -2,7 +2,6 @@ Everything becomes a good contributor design, which contributors do we need?
 
 | Area                        | Contributors                                                        |
 | --------------------------- | ------------------------------------------------------------------- |
-| git attribution             | Context                                                             |
 | memories                    | Context + Tool + Output                                             |
 | guardian                    | Context + Request                                                   |
 | goal                        | Tool + Runtime                                                      |

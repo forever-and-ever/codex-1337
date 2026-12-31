@@ -7,8 +7,6 @@ use anyhow::Result;
 use app_test_support::ChatGptAuthFixture;
 use app_test_support::TestAppServer;
 use app_test_support::TestAppServerBuilder;
-use app_test_support::mount_backend_analytics_events;
-use app_test_support::wait_for_plugin_analytics_payload;
 use app_test_support::write_chatgpt_auth;
 use codex_app_server_protocol::PluginAuthPolicy;
 use codex_app_server_protocol::PluginInstallParams;
@@ -519,7 +517,6 @@ async fn install_distinguishes_missing_urls_from_failed_transfers() -> Result<()
             .expect(0)
             .mount(&server)
             .await;
-        mount_backend_analytics_events(&server).await;
         let mut app = app_server(&server, codex_home.path())
             .await?
             .with_json_logging("codex_otel.log_only=info")
@@ -539,26 +536,10 @@ async fn install_distinguishes_missing_urls_from_failed_transfers() -> Result<()
             app.read_stream_until_error_message(RequestId::Integer(id)),
         )
         .await??;
-        let payload =
-            wait_for_plugin_analytics_payload(&server, "codex_plugin_install_failed").await?;
-        let params = &payload["events"][0]["event_params"];
-        assert_eq!(params["plugin_scope"], expected_scope);
-        assert!(params.get("archive_verification").is_none());
-        let expected_service_reason = match expected_reason {
-            "unknown" | "download_error" => None,
-            reason => Some(json!(reason)),
-        };
-        assert_eq!(
-            params.get("failure_reason"),
-            expected_service_reason.as_ref()
-        );
         if transfer_failed {
             assert!(err.error.message.contains("failed with status 503"));
-            assert_eq!(params["error_type"], "remote_bundle_download_status");
         } else {
             assert!(err.error.message.contains("did not return a download URL"));
-            assert_eq!(params["error_type"], "remote_bundle_missing_download_url");
-            assert_eq!(params["plugin_release_id"], release_id);
         }
         let event = app
             .wait_for_json_log_event("codex.plugins.archive_download_failed", DEFAULT_TIMEOUT)
@@ -614,7 +595,6 @@ async fn install_verifies_eval_archives_before_cloud_mutation() -> Result<()> {
             .expect(u64::from(materialized))
             .mount(&server)
             .await;
-        mount_backend_analytics_events(&server).await;
         let mut app = app_server(&server, codex_home.path())
             .await?
             .build_initialized()
@@ -648,61 +628,16 @@ async fn install_verifies_eval_archives_before_cloud_mutation() -> Result<()> {
                 }
             );
         }
-        let event_type = if expected_outcome.is_some() {
-            "codex_plugin_installed"
-        } else {
-            "codex_plugin_install_failed"
-        };
-        let payload = wait_for_plugin_analytics_payload(&server, event_type).await?;
-        let params = &payload["events"][0]["event_params"];
-        assert!(params.get("failure_reason").is_none());
-        assert_eq!(
-            params["remote_plugin_id"],
-            if backend_rejects {
-                requested_id
-            } else {
-                REMOTE_PLUGIN_ID
-            }
-        );
-        assert_eq!(
-            params.get("plugin_release_id"),
-            (!materialized).then_some(&json!(release_id)),
-        );
-        if let Some(outcome) = expected_outcome {
-            assert_eq!(params["archive_verification"], outcome);
-        } else {
-            assert!(params.get("archive_verification").is_none());
-            assert_eq!(params["plugin_scope"], "marketplace");
-            let (error_type, sub_error_type) = if backend_rejects {
-                ("remote_catalog_unexpected_status", "http_429")
-            } else {
-                ("remote_bundle_archive_verification", "digest_mismatch")
-            };
-            assert_eq!(params["error_type"], error_type);
-            assert_eq!(params["sub_error_type"], sub_error_type);
-        }
         assert_eq!(installed.is_dir(), materialized);
         let requests = server
             .received_requests()
             .await
             .context("recorded requests")?;
-        if expected_outcome.is_none() {
-            // The analytics worker sends facts in order. A premature success would
-            // have reached the server by the time the failure was observed above.
-            for request in requests
+        assert!(
+            requests
                 .iter()
-                .filter(|req| req.url.path().ends_with("/codex/analytics-events/events"))
-            {
-                let batch = request.body_json::<Value>()?;
-                assert!(
-                    batch["events"]
-                        .as_array()
-                        .context("analytics events")?
-                        .iter()
-                        .all(|event| event["event_type"] != "codex_plugin_installed")
-                );
-            }
-        }
+                .all(|request| !request.url.path().ends_with("/events"))
+        );
         assert_eq!(
             requests
                 .iter()

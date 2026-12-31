@@ -196,7 +196,7 @@ async fn responses_websocket_preserves_credit_usage_metadata() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_websocket_preserves_raw_tool_metadata_for_openai_custom_endpoint() {
+async fn responses_websocket_drops_raw_tool_metadata_for_openai_custom_endpoint() {
     skip_if_no_network!();
 
     let server = start_websocket_server(vec![vec![vec![
@@ -217,10 +217,10 @@ async fn responses_websocket_preserves_raw_tool_metadata_for_openai_custom_endpo
         call_id: "tool-call".to_string(),
         output: FunctionCallOutputPayload::from_text("unchanged tool result".to_string()),
     });
+    let expected = serde_json::to_value(&output).unwrap();
     output.append_executed_tool_calls(vec![call]);
     output.mark_tool_calls_complete();
     let prompt = prompt_with_input(vec![output.clone()]);
-    let expected = serde_json::to_value(&output).unwrap();
 
     let mut client_session = harness.client.new_session();
     stream_until_complete_with_model_info(
@@ -294,17 +294,13 @@ async fn responses_websocket_streams_request() {
         handshake.header(USER_AGENT_HEADER),
         Some(codex_login::default_client::get_codex_user_agent())
     );
-    assert_eq!(
-        body["client_metadata"]["x-codex-installation-id"].as_str(),
-        Some(TEST_INSTALLATION_ID)
+    let metadata = &body["client_metadata"];
+    assert!(metadata.get("x-codex-installation-id").is_none());
+    assert!(
+        metadata
+            .get(X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY)
+            .is_none()
     );
-    let stream_request_start_ms = body["client_metadata"]
-        [X_CODEX_WS_STREAM_REQUEST_START_MS_CLIENT_METADATA_KEY]
-        .as_str()
-        .expect("missing websocket stream request start timestamp")
-        .parse::<i64>()
-        .expect("websocket stream request start timestamp should be an integer");
-    assert!(stream_request_start_ms > 0);
 
     server.shutdown().await;
 }

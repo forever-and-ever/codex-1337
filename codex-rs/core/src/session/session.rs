@@ -29,7 +29,6 @@ use crate::shell_snapshot::ShellSnapshot;
 use crate::state::ActiveTurn;
 use crate::thread_manager::RequiredResumeSessionId;
 use crate::turn_metadata::ExecutionMetadata;
-use codex_analytics::ThreadProductUpdate;
 use codex_attachment_store::AttachmentStore;
 use codex_extension_api::ExtensionDataInit;
 use codex_http_client::ClientRouteClass;
@@ -55,7 +54,6 @@ use codex_protocol::protocol::TurnEnvironmentSelections;
 use codex_sandboxing::SandboxType;
 use codex_skills::SkillError;
 use codex_thread_context_ids::ThreadContextIds;
-use codex_utils_git_discovery::GitRootDiscovery;
 use codex_utils_path::replace_path_and_deduplicate;
 use futures::FutureExt;
 use std::sync::OnceLock;
@@ -147,7 +145,6 @@ pub(crate) struct Session {
     pub(crate) input_queue: InputQueue,
     pub(crate) agent_mail: super::agent_mail::AgentMailRuntime,
     pub(crate) services: SessionServices,
-    pub(super) git_enrichment_policy: GitEnrichmentPolicy,
     pub(super) fork_persistence: ForkPersistence,
     pub(super) history_initialization: HistoryInitialization,
     pub(super) forked_from_ordinal_exclusive: Option<u64>,
@@ -803,11 +800,10 @@ impl Session {
         let state = self.state.lock().await;
         let (window_id, window_number, context_window_id) = self.current_window_from_state(&state);
         drop(state);
-        let mut responses_metadata = step_context.turn.turn_metadata_state.to_responses_metadata(
-            self.installation_id.clone(),
-            window_id,
-            request_kind,
-        );
+        let mut responses_metadata = step_context
+            .turn
+            .turn_metadata_state
+            .to_responses_metadata(window_id, request_kind);
         ExecutionMetadata::from_settings(&step_context.settings).apply_to(&mut responses_metadata);
         responses_metadata.request_country = step_context.settings.request_country().clone();
         responses_metadata.guardian_recorded_items = self.parent_observer_event_tx.get().is_some();
@@ -822,17 +818,6 @@ impl Session {
         {
             responses_metadata.parent_routing_affinity = parent.routing_affinity.clone();
         }
-        responses_metadata.tool_namespaces_info = if step_context
-            .turn
-            .config
-            .tool_registry
-            .turn_metadata_includes_tool_info
-            && step_context.settings.model_info.use_responses_lite
-        {
-            step_context.tool_router.tool_namespaces_info().cloned()
-        } else {
-            None
-        };
         self.with_window_and_fork_metadata(
             &step_context.turn,
             responses_metadata,
@@ -864,7 +849,6 @@ impl Session {
     ) -> CodexResponsesMetadata {
         let turn_context = &step_context.turn;
         let mut responses_metadata = turn_context.turn_metadata_state.to_responses_metadata(
-            self.installation_id.clone(),
             window_id,
             CodexResponsesRequestKind::Compaction(compaction_metadata),
         );
@@ -921,7 +905,6 @@ impl Session {
         auth_manager: Arc<AuthManager>,
         runtime_auth: RuntimeAuthSlot,
         models_manager: SharedModelsManager,
-        git_root_discovery: Arc<GitRootDiscovery>,
         model_info: CatalogModel,
         exec_policy: Arc<ExecPolicyManager>,
         tx_event: Sender<Event>,
@@ -951,7 +934,6 @@ impl Session {
         attestation_provider: Option<Arc<dyn AttestationProvider>>,
         external_time_provider: Option<Arc<dyn TimeProvider>>,
         multi_agent_version: Option<MultiAgentVersion>,
-        git_enrichment_policy: GitEnrichmentPolicy,
         windows_sandbox_proxy_settings_mode: codex_sandboxing::WindowsSandboxProxySettingsMode,
     ) -> anyhow::Result<Arc<Self>> {
         debug!(
@@ -1891,49 +1873,11 @@ impl Session {
                 });
             }
 
-            let analytics_events_client = if config.analytics_enabled == Some(false) {
-                if let Some(client) = &analytics_events_client {
-                    client.update_thread_product_sku(thread_id, ThreadProductUpdate::Clear);
-                }
-                AnalyticsEventsClient::disabled()
-            } else {
-                analytics_events_client.unwrap_or_else(|| {
-                    let api_key_headers = if codex_model_provider::provider_uses_first_party_auth_path(
-                        &config.model_provider,
-                    ) {
-                        match config.model_provider.build_header_map() {
-                            Ok(headers) => headers,
-                            Err(error) => {
-                                tracing::warn!(%error, "failed to resolve analytics resource selectors");
-                                return AnalyticsEventsClient::disabled();
-                            }
-                        }
-                    } else {
-                        Default::default()
-                    };
-                    AnalyticsEventsClient::new_with_runtime(
-                        Arc::clone(&auth_manager),
-                        config.chatgpt_backend_url(),
-                        config.analytics_enabled,
-                        config
-                            .features
-                            .enabled(Feature::RuntimeAgentInstances)
-                            .then(|| (Arc::clone(&runtime_auth), config.runtime_auth_mode)),
-                        api_key_headers,
-                    )
-                })
-            };
+            let analytics_events_client = analytics_events_client.unwrap_or_default();
             let has_extension_marker = |item: &ResponseItem| {
                 matches!(item, ResponseItem::Message { role, content, .. } if role == "developer" && content.iter().any(|content| matches!(content, ContentItem::InputText { text } if text.contains(super::mcp_extension::EXTENSION_INSTRUCTION_MARKER))))
             };
             let mut restored_extension_instructions = false;
-            analytics_events_client.update_thread_product_sku(
-                thread_id,
-                match &config.apps_mcp_product_sku {
-                    Some(product) => ThreadProductUpdate::Set(product.clone()),
-                    None => ThreadProductUpdate::Clear,
-                },
-            );
             for item in initial_history.get_rollout_items() {
                 match item {
                     RolloutItem::Compacted(compacted) => {
@@ -2084,7 +2028,6 @@ impl Session {
                     .is_some(),
             )
             .with_budget_policy(budget_policy.clone())
-            .with_executed_tool_calls(executed_tool_calls.clone())
             .with_restored_history(matches!(
                 &initial_history,
                 InitialHistory::Resumed(_) | InitialHistory::Forked(_)
@@ -2200,7 +2143,6 @@ impl Session {
                 session_telemetry,
                 models_manager: Arc::clone(&models_manager),
                 agent_models_managers: Default::default(),
-                git_root_discovery,
                 tool_approvals: Mutex::new(ApprovalStore::default()),
                 granted_permissions_by_environment_id: Arc::default(),
                 runtime_handle: tokio::runtime::Handle::current(),
@@ -2302,7 +2244,6 @@ impl Session {
                     Arc::clone(&services.agent_control),
                 ),
                 services,
-                git_enrichment_policy,
                 fork_persistence,
                 history_initialization,
                 forked_from_ordinal_exclusive,

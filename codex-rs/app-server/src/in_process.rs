@@ -49,7 +49,6 @@ use std::sync::OnceLock;
 use std::sync::Weak;
 use std::time::Duration;
 
-use crate::analytics_utils::analytics_events_client_from_config;
 use crate::config_manager::ConfigManager;
 use crate::error_code::OVERLOADED_ERROR_CODE;
 use crate::error_code::internal_error;
@@ -109,8 +108,8 @@ mod bootstrap;
 
 const IN_PROCESS_CONNECTION_ID: ConnectionId = ConnectionId(0);
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
-// Covers both bounded runtime drains plus the analytics client's 25-second best-effort flush.
-const SHUTDOWN_ACK_TIMEOUT: Duration = Duration::from_secs(35);
+// The processor and outbound writer each have one bounded drain.
+const SHUTDOWN_ACK_TIMEOUT: Duration = SHUTDOWN_TIMEOUT.saturating_mul(2);
 /// Default bounded channel capacity for in-process runtime queues.
 pub const DEFAULT_IN_PROCESS_CHANNEL_CAPACITY: usize = CHANNEL_CAPACITY;
 
@@ -578,12 +577,7 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
 
     let runtime_handle = tokio::spawn(async move {
         let (outgoing_tx, outgoing_rx) = mpsc::channel::<OutgoingEnvelope>(channel_capacity);
-        let analytics_events_client = analytics_events_client_from_config(
-            Arc::clone(&auth_manager),
-            args.config.as_ref(),
-            runtime_auth_slot.clone(),
-        );
-        let analytics_events_flush_client = analytics_events_client.clone();
+        let analytics_events_client = codex_analytics::AnalyticsEventsClient::disabled();
         // A client can be waiting for process/kill while nobody is polling next_event.
         let (process_reply_tx, mut process_reply_rx) = mpsc::channel(channel_capacity);
         let outgoing_message_sender = Arc::new(
@@ -960,8 +954,6 @@ async fn start_uninitialized(mut args: InProcessStartArgs) -> IoResult<InProcess
             let _ = outbound_handle.await;
         }
 
-        analytics_events_flush_client.flush().await;
-
         if let Some(done_tx) = shutdown_ack {
             let _ = done_tx.send(());
         }
@@ -1213,7 +1205,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn in_process_shutdown_waits_for_analytics_flush_budget() {
+    async fn in_process_shutdown_waits_for_both_runtime_drains() {
         let (client_tx, mut client_rx) = mpsc::channel(/*buffer*/ 1);
         let (_event_tx, event_rx) = mpsc::channel(/*buffer*/ 1);
         let completed = Arc::new(AtomicBool::new(false));
@@ -1223,7 +1215,7 @@ mod tests {
                 Some(InProcessClientMessage::Shutdown { done_tx }) => done_tx,
                 _ => panic!("expected in-process shutdown request"),
             };
-            tokio::time::sleep(SHUTDOWN_TIMEOUT + SHUTDOWN_TIMEOUT + Duration::from_secs(24)).await;
+            tokio::time::sleep(SHUTDOWN_ACK_TIMEOUT - Duration::from_secs(1)).await;
             runtime_completed.store(true, Ordering::Release);
             let _ = done_tx.send(());
         });

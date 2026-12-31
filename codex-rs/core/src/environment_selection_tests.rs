@@ -1183,7 +1183,7 @@ async fn owner_environment_config_is_inherited_and_reset_for_new_cwd() {
 }
 
 #[tokio::test]
-async fn single_local_environment_cwd_requires_exactly_one_local_environment() {
+async fn single_local_environment_requires_exactly_one_local_environment() {
     let cwd = AbsolutePathBuf::current_dir().expect("cwd");
     let cwd_uri = PathUri::from_abs_path(&cwd);
     let remote_cwd_uri = PathUri::from_abs_path(&cwd.join("remote-cwd"));
@@ -1241,9 +1241,9 @@ async fn single_local_environment_cwd_requires_exactly_one_local_environment() {
         ],
     };
 
-    assert_eq!(local.single_local_environment_cwd(), Some(cwd.clone()));
-    assert_eq!(remote.single_local_environment_cwd(), None);
-    assert_eq!(multiple.single_local_environment_cwd(), None);
+    assert!(local.single_local_environment().is_some());
+    assert!(remote.single_local_environment().is_none());
+    assert!(multiple.single_local_environment().is_none());
     assert_eq!(multiple.local_environment_cwd(), Some(cwd));
 }
 

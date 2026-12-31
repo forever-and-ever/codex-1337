@@ -4,7 +4,6 @@ mod account_system_proxy;
 
 mod account_thread_usage;
 mod agent_message_board;
-mod analytics;
 mod app_installed;
 mod app_list;
 mod app_read;
@@ -40,8 +39,6 @@ mod connection_handling_websocket;
 mod connection_handling_websocket_compression;
 #[cfg(unix)]
 mod connection_handling_websocket_unix;
-#[path = "critical_path_analytics_tests.rs"]
-mod critical_path_analytics;
 #[cfg(unix)]
 mod curated_mcp_sync;
 mod current_time;
@@ -67,7 +64,6 @@ mod frozen_cloud_skills;
 mod fs;
 #[path = "gateway_oauth_tests.rs"]
 mod gateway_oauth;
-mod git_attribution;
 mod guardian_v2;
 mod history_notes_extension;
 mod hooks_list;
@@ -76,6 +72,7 @@ mod https_mock;
 mod imagegen_extension;
 mod initialize;
 mod legible_history;
+mod local_usage;
 mod luna_reserve;
 mod marketplace_add;
 mod marketplace_remove;

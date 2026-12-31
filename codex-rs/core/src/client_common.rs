@@ -73,6 +73,9 @@ impl Prompt {
         model_info: &ModelInfo,
     ) -> Vec<ResponseItem> {
         let mut input = self.input.clone();
+        for item in &mut input {
+            item.clear_executed_tool_calls();
+        }
         normalize_image_details(&mut input, model_info);
         input
     }

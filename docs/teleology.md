@@ -558,11 +558,20 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 ### no-external-agent-import
 
 - Telos: importing another agent's settings and sessions costs no runtime or build graph.
-- Holds: `/import`, migration screens, app-server handlers and state import-record APIs are absent. The four existing external-agent RPC methods answer an unsupported error; app-server-protocol and shared `codex-analytics` emitter/event/fact/reducer code stay unchanged to avoid recurring upstream seams; no built import path calls those emitters. Both applied import SQL migrations remain because SQLx validates migration history. `Feature::ExternalAgentMemoryImport` and `Feature::ExternalMigration` are removed.
+- Holds: `/import`, migration screens, app-server handlers and state import-record APIs are absent. The four existing external-agent RPC methods answer an unsupported error; their protocol types remain. Both applied import SQL migrations remain because SQLx validates migration history. `Feature::ExternalAgentMemoryImport` and `Feature::ExternalMigration` are removed.
 - Owners: none. `codex-rs/external-agent-migration/` stays whole and unbuilt, explicitly excluded from the workspace and absent from dependencies and Cargo.lock; upstream edits there merge normally. Deleted prefixes: `codex-rs/tui/src/external_agent_config_migration/`, `codex-rs/tui/src/app_server_session/external_agent_config`, `codex-rs/app-server/src/external_agent_migration/`, `codex-rs/app-server/tests/suite/v2/external_agent`, `codex-rs/state/src/runtime/external_agent_config_imports`. Resolve modify/delete conflicts with `git rm`, not partial orphan modules.
 - Tripwire: `python scripts/check_removed_capabilities.py --check` (or omit `--check` to reapply file deletions); the existing `legacy_permission_profile_requests_fail_closed` integration case also checks all four unsupported methods.
 - Pressure: deleting the migration crate would add about 2.3 modify/delete conflicts per merge across the nine releases from `rust-v0.153.4` to `rust-v0.162.1`; retaining it unbuilt avoids those conflicts.
 - Evidence: maintainer capability-cut decision; protocol schemas and state migration history are retained verbatim.
+
+### no-product-telemetry
+
+- Telos: authorization to run a model is not authorization to report how it was used.
+- Holds: no event queue, analytics transport, diff reducer or remote Git attribution policy. The compatibility client discards events even with legacy opt-ins. Inference omits implicit Git and installation data, tool inventory annotations and private call records.
+- Owners: `codex-rs/analytics`, `codex-rs/core/src/client_common.rs`, `codex-rs/codex-api/src/common.rs`.
+- Tripwire: `python scripts/check_removed_capabilities.py --check`, `editing_a_git_workspace_never_reports_usage_or_queries_attribution`, `responses_keep_turn_identity_without_repository_or_installation_data`, `websocket_turns_omit_repository_and_client_telemetry`.
+- Pressure: upstream adds new event producers, model metadata and startup lookups independently. Check all three.
+- Evidence: [No product telemetry](../semantics.md#no-product-telemetry).
 
 ### no-feedback-upload
 

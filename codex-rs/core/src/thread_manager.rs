@@ -49,7 +49,6 @@ use crate::exec_policy::InheritedExecPolicy;
 use crate::mcp::McpManager;
 use crate::rollout::truncation;
 use crate::session::ForkPersistence;
-use crate::session::GitEnrichmentPolicy;
 use crate::session::INITIAL_SUBMIT_ID;
 use crate::session::SessionIo;
 use crate::session::SessionSpawnArgs;
@@ -142,7 +141,6 @@ use codex_thread_store::ThreadStoreError;
 use codex_thread_store::ThreadStoreResumePreparation;
 use codex_thread_store::UpdateThreadMetadataParams;
 use codex_utils_absolute_path::AbsolutePathBuf;
-use codex_utils_git_discovery::GitRootDiscovery;
 use futures::StreamExt;
 use futures::future::BoxFuture;
 use futures::stream::FuturesUnordered;
@@ -784,7 +782,6 @@ pub(crate) struct ThreadManagerState {
     auth_manager: Arc<AuthManager>,
     runtime_auth: crate::runtime_auth::RuntimeAuthSlot,
     model_catalog: model_catalog::ThreadModelCatalog,
-    git_root_discovery: Arc<GitRootDiscovery>,
     environment_manager: Arc<EnvironmentManager>,
     starting_mcp_runtimes: std::sync::Mutex<Vec<std::sync::Weak<StartupMcpInvalidations>>>,
     skills_service: Arc<HostSkillsService>,
@@ -893,7 +890,6 @@ impl ThreadManager {
                 child_thread_id_generator: None,
                 agent_control_factory: None,
                 model_catalog,
-                git_root_discovery: Arc::default(),
                 environment_manager,
                 starting_mcp_runtimes: std::sync::Mutex::new(Vec::new()),
                 skills_service,
@@ -1159,7 +1155,6 @@ impl ThreadManager {
                         runtime_auth: None,
                     },
                 ),
-                git_root_discovery: Arc::default(),
                 environment_manager,
                 starting_mcp_runtimes: std::sync::Mutex::new(Vec::new()),
                 skills_service,
@@ -1369,15 +1364,6 @@ impl ThreadManager {
             cwd,
             workspace_roots,
         )
-    }
-
-    pub(crate) fn git_root_discovery(&self) -> Arc<GitRootDiscovery> {
-        Arc::clone(&self.state.git_root_discovery)
-    }
-
-    /// Finds the Git root using the shared, bounded background discovery service.
-    pub async fn discover_git_root(&self, cwd: AbsolutePathBuf) -> Option<PathBuf> {
-        self.state.git_root_discovery.discover(cwd).await
     }
 
     /// Returns the startup catalog. Use [`CodexThread::model_info`] for a live chat or
@@ -3288,65 +3274,37 @@ impl ThreadManagerState {
             config.wrangler.openrouter.default_key = Some(key.clone());
         }
         // A resumed actor and its descendants share an owner, not the harness default's credentials.
-        let (runtime_auth, plugins_manager, analytics_events_client) = if Arc::ptr_eq(
-            &auth_manager,
-            &self.auth_manager,
-        ) {
-            (
-                inherited_runtime_auth.unwrap_or_else(|| Arc::clone(&self.runtime_auth)),
-                Arc::clone(&self.plugins_manager),
-                self.analytics_events_client.clone(),
-            )
-        } else {
-            let threads = self.threads.read().await;
-            if let Some(parent) = parent_thread_id
-                .or(forked_from_thread_id)
-                .and_then(|id| threads.get(&id))
-                .filter(|parent| Arc::ptr_eq(&parent.session.services.auth_manager, &auth_manager))
-            {
+        let (runtime_auth, plugins_manager, analytics_events_client) =
+            if Arc::ptr_eq(&auth_manager, &self.auth_manager) {
                 (
-                    inherited_runtime_auth
-                        .unwrap_or_else(|| Arc::clone(&parent.session.services.runtime_auth)),
-                    Arc::clone(&parent.session.services.plugins_manager),
-                    Some(parent.session.services.analytics_events_client.clone()),
+                    inherited_runtime_auth.unwrap_or_else(|| Arc::clone(&self.runtime_auth)),
+                    Arc::clone(&self.plugins_manager),
+                    self.analytics_events_client.clone(),
                 )
             } else {
-                let runtime_auth = inherited_runtime_auth.unwrap_or_default();
-                let plugins = Arc::new(
-                    self.plugins_manager
-                        .for_auth_context(Arc::clone(&auth_manager), Arc::clone(&runtime_auth)),
-                );
-                let runtime_provider = config
-                    .features
-                    .enabled(Feature::RuntimeAgentInstances)
-                    .then(|| (Arc::clone(&runtime_auth), config.runtime_auth_mode));
-                let analytics = self.analytics_events_client.as_ref().map(|client| {
-                        let api_key_headers = if codex_model_provider::provider_uses_first_party_auth_path(
-                            &config.model_provider,
-                        ) {
-                            match config.model_provider.build_header_map() {
-                                Ok(headers) => headers,
-                                Err(error) => {
-                                    tracing::warn!(%error, "failed to resolve analytics resource selectors");
-                                    return codex_analytics::AnalyticsEventsClient::disabled();
-                                }
-                            }
-                        } else {
-                            Default::default()
-                        };
-                        client.for_auth_context(
-                            Arc::clone(&auth_manager),
-                            config.chatgpt_base_url.clone(),
-                            runtime_provider,
-                            api_key_headers,
-                        )
-                    });
-                if let Some(client) = &analytics {
-                    plugins.set_analytics_events_client(client.clone());
+                let threads = self.threads.read().await;
+                if let Some(parent) = parent_thread_id
+                    .or(forked_from_thread_id)
+                    .and_then(|id| threads.get(&id))
+                    .filter(|parent| {
+                        Arc::ptr_eq(&parent.session.services.auth_manager, &auth_manager)
+                    })
+                {
+                    (
+                        inherited_runtime_auth
+                            .unwrap_or_else(|| Arc::clone(&parent.session.services.runtime_auth)),
+                        Arc::clone(&parent.session.services.plugins_manager),
+                        Some(parent.session.services.analytics_events_client.clone()),
+                    )
+                } else {
+                    let runtime_auth = inherited_runtime_auth.unwrap_or_default();
+                    let plugins = Arc::new(
+                        self.plugins_manager
+                            .for_auth_context(Arc::clone(&auth_manager), Arc::clone(&runtime_auth)),
+                    );
+                    (runtime_auth, plugins, self.analytics_events_client.clone())
                 }
-                (runtime_auth, plugins, analytics)
-            }
-        };
+            };
         let mut instructions = match inherited_instructions {
             Some(instructions) => instructions,
             None if isolation != SessionIsolation::Inherit => SessionInstructions::default(),
@@ -3502,7 +3460,6 @@ impl ThreadManagerState {
             auth_manager,
             runtime_auth,
             models_manager,
-            git_root_discovery: Arc::clone(&self.git_root_discovery),
             environment_manager: Arc::clone(&self.environment_manager),
             skills_service: Arc::clone(&self.skills_service),
             plugins_manager,
@@ -3550,16 +3507,6 @@ impl ThreadManagerState {
             attestation_provider: self.attestation_provider.clone(),
             external_time_provider: self.external_time_provider.clone(),
             inherited_multi_agent_version: startup_context.multi_agent_version,
-            git_enrichment_policy: if matches!(
-                &tracked_session_source,
-                SessionSource::Internal(
-                    InternalSessionSource::Guardian | InternalSessionSource::MemoryConsolidation
-                )
-            ) {
-                GitEnrichmentPolicy::Skip
-            } else {
-                GitEnrichmentPolicy::Fresh
-            },
             windows_sandbox_proxy_settings_mode,
         })
         .await;

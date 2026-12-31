@@ -291,14 +291,11 @@ impl Session {
         )
         .await;
         let started_at = Instant::now();
-        let turn_started_at_unix_ms = turn_context
+        turn_context
             .turn_timing_state
             .mark_turn_started(started_at)
             .await;
         self.capture_persistent_clock_start(&turn_context);
-        turn_context
-            .turn_metadata_state
-            .set_turn_started_at_unix_ms(turn_started_at_unix_ms);
         let token_usage_at_turn_start = self.total_token_usage().await.unwrap_or_default();
 
         let cancellation_token = CancellationToken::new();
@@ -875,9 +872,6 @@ impl Session {
                 sampling_interrupted,
             )
         };
-        turn_context
-            .turn_metadata_state
-            .cancel_git_enrichment_task();
         let last_agent_message = regular_output.and_then(|output| output.last_agent_message);
         let pending_input = self
             .input_queue
@@ -1332,9 +1326,6 @@ impl Session {
                     .interrupt_active_cells()
                     .await;
             }
-            task.turn_context
-                .turn_metadata_state
-                .cancel_git_enrichment_task();
         };
         // Publication can hold the writer the task needs to drain completed tool results.
         // Give the task its full grace period once that writer is available.

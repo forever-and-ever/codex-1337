@@ -3863,14 +3863,9 @@ async fn pre_sampling_compact_falls_back_after_previous_model_invalid_request_on
         )
         .expect("turn metadata should be valid JSON")
     });
-    let inventory = first_metadata["tool_namespaces_info"]
-        .as_object()
-        .expect("Responses Lite request should include tool inventory");
-    assert!(!inventory.is_empty());
-    assert_eq!(
-        compact_metadata["tool_namespaces_info"],
-        first_metadata["tool_namespaces_info"],
-    );
+    for metadata in [first_metadata, compact_metadata] {
+        assert!(metadata.get("tool_namespaces_info").is_none());
+    }
 }
 
 /// Only a recoverable compaction error can replay on the same or a different model.

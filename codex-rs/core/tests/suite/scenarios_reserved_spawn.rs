@@ -5,7 +5,6 @@ use super::super::agents_md::RecordingThreadInstructionsProvider;
 use super::super::rollout_budget::HostAccounting;
 use super::*;
 use anyhow::Context;
-use codex_analytics::AnalyticsEventsClient;
 use codex_core::AgentControl;
 use codex_core::CodexThread;
 use codex_core::HostThreadSpawnReservation;
@@ -631,19 +630,7 @@ async fn prepared_spawn_starts_on_an_independent_destination_after_parent_shutdo
     assert!(source_parent.upgrade().is_none());
 
     // Independent runtimes may share durable storage.
-    wiremock::Mock::given(wiremock::matchers::path("/codex/analytics-events/events"))
-        .respond_with(wiremock::ResponseTemplate::new(/*status*/ 200))
-        .mount(&server)
-        .await;
-    let analytics = AnalyticsEventsClient::new(
-        codex_core::test_support::auth_manager_from_auth(
-            CodexAuth::create_dummy_chatgpt_auth_for_testing(),
-        ),
-        server.uri(),
-        /*analytics_enabled*/ Some(true),
-    );
     let destination = test_codex()
-        .with_analytics_events_client(analytics.clone())
         .with_thread_store(source_store)
         .with_model("gpt-6-astra")
         .with_config(configure_scenario_catalog)
@@ -696,19 +683,6 @@ async fn prepared_spawn_starts_on_an_independent_destination_after_parent_shutdo
     );
     let worker = manager.get_thread(child_id).await?;
     start_first_turn(&worker, TASK).await?;
-    codex_core::test_support::flush_thread_analytics(&worker).await;
-    let events = responses::received_analytics_events(&server, "codex_thread_initialized").await;
-    let child_starts: Vec<_> = events
-        .iter()
-        .map(|event| &event["event_params"])
-        .filter(|params| params["thread_id"] == json!(child_id))
-        .collect();
-    let [start] = child_starts.as_slice() else {
-        anyhow::bail!("expected one initialization for {child_id}, got {child_starts:?}");
-    };
-    assert_eq!(start["parent_thread_id"], json!(root_id));
-    assert_eq!(start["app_server_client"]["client_name"], "source-client");
-    assert_eq!(start["app_server_client"]["client_version"], "1.0");
     let requests = responses::received_responses_requests(&server).await;
     let history = context_snapshot::format_request_history_snapshot(
         "A prepares a child. After A and its manager shut down, a second manager creates the idle child and then starts its first turn.",

@@ -154,7 +154,6 @@ impl ModelClient {
             codex_protocol::config_types::ReasoningSummary::None,
             /*service_tier*/ None,
             metadata,
-            /*include_internal*/ true,
         )?;
         Ok(crate::guardian::estimate_request_tokens(&request))
     }
@@ -241,8 +240,7 @@ impl ModelClientSession {
             let client = AnthropicClient::new(transport, provider.clone(), auth)
                 .with_telemetry(Some(http_telemetry), Some(sse_telemetry));
             let attempt = trace.start_attempt();
-            let mut options = AnthropicStreamOptions::default();
-            attempt.add_request_headers(&mut options.extra_headers);
+            let options = AnthropicStreamOptions::default();
             match client
                 .stream_request_with_body_observer(request.clone(), options, |body| {
                     if attempt.is_recording_request() {

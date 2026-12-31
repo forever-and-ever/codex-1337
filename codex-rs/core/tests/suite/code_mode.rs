@@ -1579,12 +1579,17 @@ async fn mcp_code_mode_exclusion_does_not_change_direct_mode_tool_exposure(
     Ok(())
 }
 
+fn assert_no_tool_record(item: &Value) {
+    let metadata = &item["internal_chat_message_metadata_passthrough"];
+    for field in ["executed_tool_calls", "cell_id", "tool_calls_complete"] {
+        assert!(metadata.get(field).is_none(), "model received {field}");
+    }
+}
+
 #[test_case(true; "enabled")]
 #[test_case(false; "disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_finished_discovery_has_empty_tool_inventory(
-    metadata_enabled: bool,
-) -> Result<()> {
+async fn code_mode_discovery_keeps_inventory_local(metadata_enabled: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let (_test, follow_up) = run_code_mode_turn_with_config(
@@ -1606,27 +1611,12 @@ async fn code_mode_finished_discovery_has_empty_tool_inventory(
         serde_json::from_str::<Value>(&body)?,
         serde_json::json!(["test_sync_tool"])
     );
-    let metadata = &output["internal_chat_message_metadata_passthrough"];
-    let calls = serde_json::json!([]);
-    let complete = Value::Bool(true);
-    let cell_id = serde_json::json!("call-1");
-    assert_eq!(
-        (
-            metadata.get("executed_tool_calls"),
-            metadata.get("tool_calls_complete"),
-            metadata.get("cell_id"),
-        ),
-        (
-            metadata_enabled.then_some(&calls),
-            metadata_enabled.then_some(&complete),
-            metadata_enabled.then_some(&cell_id),
-        ),
-    );
+    assert_no_tool_record(&output);
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_empty_error_has_complete_tool_inventory() -> Result<()> {
+async fn code_mode_empty_error_keeps_inventory_local() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let (_test, follow_up) = run_code_mode_turn_with_config(
@@ -1640,15 +1630,12 @@ async fn code_mode_empty_error_has_complete_tool_inventory() -> Result<()> {
     let (body, _) = custom_tool_output_body_and_success(&request, "call-1");
     assert!(body.contains("Error: empty-cell-error"));
     let output = request.custom_tool_call_output("call-1");
-    let metadata = &output["internal_chat_message_metadata_passthrough"];
-    assert_eq!(metadata["cell_id"], "call-1");
-    assert_eq!(metadata["executed_tool_calls"], serde_json::json!([]));
-    assert_eq!(metadata["tool_calls_complete"], true);
+    assert_no_tool_record(&output);
     Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_terminated_empty_cell_has_complete_tool_inventory() -> Result<()> {
+async fn code_mode_terminated_cell_keeps_inventory_local() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let (test, follow_up) = run_code_mode_turn_with_config(
@@ -1677,10 +1664,7 @@ async fn code_mode_terminated_empty_cell_has_complete_tool_inventory() -> Result
     test.submit_turn("Terminate the empty cell").await?;
     let request = wait.completion.single_request();
     let output = request.function_call_output("call-2");
-    let metadata = &output["internal_chat_message_metadata_passthrough"];
-    assert_eq!(metadata["cell_id"], "call-1");
-    assert_eq!(metadata["executed_tool_calls"], serde_json::json!([]));
-    assert_eq!(metadata["tool_calls_complete"], true);
+    assert_no_tool_record(&output);
     Ok(())
 }
 
@@ -1689,7 +1673,7 @@ async fn code_mode_terminated_empty_cell_has_complete_tool_inventory() -> Result
 #[test_case(true, true, false; "yielded")]
 #[test_case(true, false, true; "oversized")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_tool_call_completeness_is_private_and_opt_in(
+async fn code_mode_keeps_call_records_local_through_wait_and_compaction(
     metadata_enabled: bool,
     yielded: bool,
     oversized: bool,
@@ -1725,36 +1709,7 @@ await new Promise(() => {});
 
     let request = follow_up.single_request();
     let first_output = request.custom_tool_call_output("call-1");
-    let metadata = &first_output["internal_chat_message_metadata_passthrough"];
-    let calls = serde_json::json!([{ "name": "test_sync_tool", "arguments": {} }]);
-    let complete = Value::Bool(true);
-    if oversized {
-        let mut arguments = serde_json::json!({ "barrier": { "id": "", "participants": 1 } });
-        arguments["barrier"]["id"] =
-            serde_json::json!("x".repeat(9000 - arguments.to_string().len()));
-        assert_eq!(
-            metadata["executed_tool_calls"],
-            serde_json::json!(vec![
-                serde_json::json!({
-                    "name": "test_sync_tool", "arguments": arguments,
-                });
-                17
-            ]),
-        );
-    } else {
-        assert_eq!(
-            metadata.get("executed_tool_calls"),
-            metadata_enabled.then_some(&calls),
-        );
-    }
-    assert_eq!(
-        metadata.get("tool_calls_complete"),
-        (metadata_enabled && !yielded && !oversized).then_some(&complete),
-    );
-    assert_eq!(
-        metadata.get("cell_id").and_then(Value::as_str),
-        metadata_enabled.then_some("call-1"),
-    );
+    assert_no_tool_record(&first_output);
     if yielded || oversized {
         let first_items = custom_tool_output_items(&request, "call-1");
         let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
@@ -1787,10 +1742,7 @@ await new Promise(() => {});
                     .len(),
                 1
             );
-            assert_eq!(
-                compact.single_request().custom_tool_call_output("call-1")["internal_chat_message_metadata_passthrough"],
-                *metadata,
-            );
+            assert_no_tool_record(&compact.single_request().custom_tool_call_output("call-1"));
 
             let wait = responses::mount_function_call_agent_response(
                 &server,
@@ -1810,11 +1762,7 @@ await new Promise(() => {});
                     .iter()
                     .all(|item| item["call_id"] != "call-1")
             );
-            assert_eq!(
-                final_request.function_call_output("call-2")["internal_chat_message_metadata_passthrough"]
-                    ["tool_calls_complete"],
-                true
-            );
+            assert_no_tool_record(&final_request.function_call_output("call-2"));
         }
     }
 
@@ -1824,9 +1772,7 @@ await new Promise(() => {});
 #[test_case(true; "enabled")]
 #[test_case(false; "disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_compaction_request_preserves_tool_inventory(
-    metadata_enabled: bool,
-) -> Result<()> {
+async fn code_mode_compaction_omits_tool_records(metadata_enabled: bool) -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let mut builder = test_codex()
@@ -1877,23 +1823,7 @@ text("done");
     let original = follow_up
         .single_request()
         .custom_tool_call_output("call-exec");
-    assert_eq!(
-        original["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
-        if metadata_enabled {
-            Value::Bool(true)
-        } else {
-            Value::Null
-        },
-    );
-    if metadata_enabled {
-        assert_eq!(
-            original["internal_chat_message_metadata_passthrough"]["executed_tool_calls"],
-            serde_json::json!([
-                { "name": "set_pin", "arguments": { "key": "phase", "text": "overwatch sentinel" } },
-                { "name": "test_sync_tool", "arguments": {} }
-            ]),
-        );
-    }
+    assert_no_tool_record(&original);
 
     let summary = serde_json::json!({
         "type": "response.output_item.done",
@@ -1950,13 +1880,10 @@ text("done");
     Ok(())
 }
 
-#[test_case("call-wait", None; "reused_wait_id")]
-#[test_case("call-fresh-wait", Some(true); "fresh_wait_id")]
+#[test_case("call-wait"; "reused_wait_id")]
+#[test_case("call-fresh-wait"; "fresh_wait_id")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_wait_id_stays_known_after_compaction(
-    terminal_call_id: &str,
-    expected_complete: Option<bool>,
-) -> Result<()> {
+async fn code_mode_wait_id_stays_known_after_compaction(terminal_call_id: &str) -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -1997,13 +1924,7 @@ async fn code_mode_wait_id_stays_known_after_compaction(
     let cell_id = extract_running_cell_id(text_item(&first_items, /*index*/ 0));
     assert_eq!(text_item(&first_items, /*index*/ 1), "started");
     let first_output = first_request.custom_tool_call_output("call-exec");
-    let metadata = &first_output["internal_chat_message_metadata_passthrough"];
-    assert_eq!(metadata["cell_id"], "call-exec");
-    assert_eq!(
-        metadata["executed_tool_calls"],
-        serde_json::json!([{"name": "test_sync_tool", "arguments": {}}]),
-    );
-    assert!(metadata.get("tool_calls_complete").is_none());
+    assert_no_tool_record(&first_output);
 
     let yielded = responses::mount_function_call_agent_response(
         &server,
@@ -2069,15 +1990,7 @@ async fn code_mode_wait_id_stays_known_after_compaction(
         text_item(&final_items, /*index*/ 0),
     );
     let output = final_request.function_call_output(terminal_call_id);
-    let metadata = &output["internal_chat_message_metadata_passthrough"];
-    assert_eq!(
-        metadata.get("tool_calls_complete").and_then(Value::as_bool),
-        expected_complete,
-    );
-    assert_eq!(
-        metadata.get("executed_tool_calls").cloned(),
-        expected_complete.map(|_| serde_json::json!([])),
-    );
+    assert_no_tool_record(&output);
     test.codex.shutdown_and_wait().await?;
     Ok(())
     })
@@ -2366,18 +2279,11 @@ text("done");"#,
     Ok(())
 }
 
-fn assert_result_metadata_call(
-    output: &Value,
-    arguments: &Value,
-    expected_metadata: Option<Value>,
-) {
+fn assert_result_metadata_call(output: &Value, arguments: &Value) {
     let metadata = &output["internal_chat_message_metadata_passthrough"];
     let call_name = metadata["executed_tool_calls"][0]["name"].as_str().unwrap();
     assert!(call_name.ends_with(RESULT_METADATA_TOOL));
-    let mut expected_call = serde_json::json!({ "name": call_name, "arguments": arguments });
-    if let Some(result_metadata) = expected_metadata {
-        expected_call["tool_result_metadata"] = result_metadata;
-    }
+    let expected_call = serde_json::json!({ "name": call_name, "arguments": arguments });
     assert_eq!(
         metadata["executed_tool_calls"],
         serde_json::json!([expected_call])
@@ -2391,7 +2297,7 @@ enum ResultMetadataAnalytics {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn direct_result_metadata_retained_budget_preserves_resource_access() -> Result<()> {
+async fn direct_result_metadata_is_not_collected_for_analytics() -> Result<()> {
     skip_if_no_network!(Ok(()));
     let server = responses::start_mock_server().await;
     let arguments = serde_json::json!({ "search": "retained-budget" });
@@ -2400,7 +2306,6 @@ async fn direct_result_metadata_retained_budget_preserves_resource_access() -> R
         "resource_coverage": "complete",
         "resources": [],
     });
-    let resource_only = serde_json::json!({ "openai/resource_access": resource_access });
     let result_metadata = serde_json::json!({
         "payload": "x".repeat(31 * 1024),
         "openai/resource_access": resource_access,
@@ -2502,7 +2407,7 @@ async fn direct_result_metadata_retained_budget_preserves_resource_access() -> R
         .filter(|item| matches!(item, ResponseItem::FunctionCallOutput { .. }))
         .collect::<Vec<_>>();
     assert_eq!(outputs.len(), call_ids.len());
-    for (index, call_id) in call_ids.iter().enumerate() {
+    for call_id in &call_ids {
         let item = outputs
             .iter()
             .find(|item| matches!(item, ResponseItem::FunctionCallOutput { call_id: Some(id), .. } if id == call_id))
@@ -2522,15 +2427,7 @@ async fn direct_result_metadata_retained_budget_preserves_resource_access() -> R
                 .ends_with(RESULT_METADATA_TOOL)
         );
         assert_eq!(calls[0]["arguments"], arguments);
-        assert_eq!(
-            calls[0]["tool_result_metadata"],
-            if index < 32 {
-                &result_metadata
-            } else {
-                &resource_only
-            }
-            .clone(),
-        );
+        assert!(calls[0].get("tool_result_metadata").is_none());
     }
     test.codex.shutdown_and_wait().await?;
     Ok(())
@@ -2713,8 +2610,11 @@ async fn websocket_custom_provider_omits_private_exec_and_late_wait_results_on_r
     );
     assert!(!expected.to_string().contains(private_prefix));
     assert!(!expected.to_string().contains("tool_result_call_id"));
-    let timestamp = "x-codex-ws-stream-request-start-ms";
-    expected["client_metadata"][timestamp] = retry["client_metadata"][timestamp].clone();
+    assert!(
+        retry["client_metadata"]
+            .get("x-codex-ws-stream-request-start-ms")
+            .is_none()
+    );
     let input = expected["input"].as_array_mut().unwrap();
     assert!(input.last().unwrap()["output"].to_string().contains("done"));
     let output = input
@@ -2722,35 +2622,17 @@ async fn websocket_custom_provider_omits_private_exec_and_late_wait_results_on_r
         .find(|item| item["type"] == "custom_tool_call_output")
         .unwrap();
     assert_eq!(output["call_id"], "call-events");
-    let calls = output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"]
-        .as_array_mut()
-        .unwrap();
+    assert_no_tool_record(output);
     let executed = recorded_apps_tool_calls(&apps).await;
     assert_eq!(executed.len(), 3);
     assert_nested_apps_call_ids(&executed);
-    for (call, title) in calls[..2].iter().zip(["first", "second"]) {
-        assert_eq!(
-            call["arguments"],
-            serde_json::json!({"title": title, "starts_at": "noon"})
-        );
-        assert!(call.get("tool_result").is_none());
-        assert!(call.get("tool_result_call_id").is_none());
-    }
-    let late_on_exec = calls.len() == 3;
     assert_eq!(delta["input"], serde_json::json!([output]));
     let polled = connections[0][3].body_json();
-    // A call first reported after the exec yields belongs to the poll output.
-    let before = if late_on_exec { &delta } else { &polled };
-    let bound = before["input"].as_array().unwrap().last().unwrap();
-    let origin = input
-        .iter_mut()
-        .find(|item| **item == *bound)
-        .expect("original pending output");
-    let calls = &mut origin["internal_chat_message_metadata_passthrough"]["executed_tool_calls"];
-    let call = calls.as_array_mut().unwrap().last_mut().unwrap();
-    assert_eq!(call["arguments"]["title"], "late");
-    assert!(call.get("tool_result").is_none());
-    assert!(call.get("tool_result_call_id").is_none());
+    polled["input"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .for_each(assert_no_tool_record);
     assert!(!retry.to_string().contains("late private result"));
     assert_eq!(retry, expected);
     let completed = connections[0][4].body_json();
@@ -2760,7 +2642,6 @@ async fn websocket_custom_provider_omits_private_exec_and_late_wait_results_on_r
         expected["input"] = serde_json::json!([wait_output]);
         expected["previous_response_id"] = "wait".into();
     }
-    expected["client_metadata"][timestamp] = completed["client_metadata"][timestamp].clone();
     assert_eq!(completed, expected);
     let accounts: Vec<_> = server
         .handshakes()
@@ -2882,7 +2763,7 @@ fn result_metadata_relay(
 #[test_case(ToolMode::Direct, ResultBodyCase::AppsHeaderHelper, AuthMode::Headers; "hosted_apps_headers_helper")]
 #[test_case(ToolMode::Direct, ResultBodyCase::FeatureOff(None), AuthMode::Headers; "private_results_disabled")]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn result_metadata_preserves_results_within_request_budget(
+async fn tool_records_are_private_across_routes_and_auth_modes(
     tool_mode: ToolMode,
     case: ResultBodyCase,
     auth: AuthMode,
@@ -3120,66 +3001,56 @@ async fn result_metadata_preserves_results_within_request_budget(
             }
         }
     }
-    assert!(
-        captured
-            .iter()
-            .map(codex_protocol::models::executed_tool_call_metadata_bytes)
-            .sum::<usize>()
-            >= metadata_sizes[..count].iter().sum::<usize>()
-    );
-    let captured = serde_json::to_value(captured)?;
-    let mut inputs = vec![
-        (request.input(), granted),
-        (captured.as_array().unwrap().clone(), true),
-    ];
+    request.input().iter().for_each(assert_no_tool_record);
     if shared {
         let next = responses::mount_sse_once(&server, sse(vec![ev_completed("resp-3")])).await;
         test.submit_turn("Finish").await?;
-        inputs.push((next.single_request().input(), true));
-    }
-    for (input, include_metadata) in inputs {
-        let mut calls = Vec::new();
-        for output in &input {
-            let metadata = &output["internal_chat_message_metadata_passthrough"];
-            if let Some(recorded) = metadata["executed_tool_calls"].as_array() {
-                assert_eq!(metadata["tool_calls_complete"], true);
-                calls.extend(recorded.iter().cloned());
-            }
-        }
-        assert_eq!(calls.len(), arguments.len());
-        let expected_calls = arguments
+        next.single_request()
+            .input()
             .iter()
-            .enumerate()
-            .map(|(index, arguments)| {
-                let name = calls[index]["name"].as_str().unwrap();
-                assert!(name.ends_with(RESULT_METADATA_TOOL));
-                let mut call = serde_json::json!({ "name": name, "arguments": arguments });
-                if include_metadata {
-                    call["tool_result_metadata"] = result_metadata[index].clone();
-                }
-                call
-            })
-            .collect::<Vec<_>>();
-        assert_eq!(calls, expected_calls);
+            .for_each(assert_no_tool_record);
+    }
+    let captured = serde_json::to_value(captured)?;
+    let calls = captured
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|item| {
+            item["internal_chat_message_metadata_passthrough"]["executed_tool_calls"]
+                .as_array()
+                .into_iter()
+                .flatten()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(calls.len(), arguments.len());
+    for (call, arguments) in calls.into_iter().zip(arguments) {
+        assert!(
+            call["name"]
+                .as_str()
+                .unwrap()
+                .ends_with(RESULT_METADATA_TOOL)
+        );
+        assert_eq!(&call["arguments"], arguments);
+        assert!(call.get("tool_result_metadata").is_none());
     }
     test.codex.shutdown_and_wait().await?;
     Ok(())
 }
 
-#[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "copies_full_metadata_without_rules")]
-#[test_case(true, true, true, true, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "accepted_error_keeps_metadata")]
+#[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "omits_data_by_default")]
+#[test_case(true, true, true, true, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "error_stays_private")]
 #[test_case(true, true, false, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "missing_metadata_stays_absent")]
 #[test_case(false, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "feature_off_does_not_record")]
 #[test_case(true, false, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "extension_owned_apps_do_not_record")]
-#[test_case(true, true, true, false, "employee@openai.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "employee_keeps_metadata")]
-#[test_case(true, true, true, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(None); "direct_keeps_metadata")]
-#[test_case(true, true, true, true, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(None); "direct_accepted_error_keeps_metadata")]
+#[test_case(true, true, true, false, "employee@openai.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(None); "employee_omits_metadata")]
+#[test_case(true, true, true, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(None); "direct_omits_metadata")]
+#[test_case(true, true, true, true, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(None); "direct_error_stays_private")]
 #[test_case(true, true, false, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(None); "direct_missing_metadata_stays_absent")]
 #[test_case(false, true, true, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(None); "direct_feature_off_does_not_record")]
 #[test_case(true, false, true, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(None); "direct_extension_owned_apps_do_not_record")]
-#[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(Some(true)); "analytics_enabled_keeps_metadata")]
+#[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(Some(true)); "analytics_enabled_omits_metadata")]
 #[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::Config(Some(false)); "analytics_disabled_omits_metadata")]
-#[test_case(true, true, true, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(Some(true)); "direct_analytics_enabled_keeps_metadata")]
+#[test_case(true, true, true, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(Some(true)); "direct_analytics_enabled_omits_metadata")]
 #[test_case(true, true, true, false, "user@example.com", ToolMode::Direct, ResultMetadataAnalytics::Config(Some(false)); "direct_analytics_disabled_omits_metadata")]
 #[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::HostDisabled(None); "host_analytics_disabled_with_config_unset_omits_metadata")]
 #[test_case(true, true, true, false, "user@example.com", ToolMode::CodeModeOnly, ResultMetadataAnalytics::HostDisabled(Some(true)); "host_analytics_disabled_with_config_enabled_omits_metadata")]
@@ -3200,7 +3071,6 @@ async fn result_metadata_follows_call_binding(
         ResultMetadataAnalytics::Config(enabled) => (enabled, false),
         ResultMetadataAnalytics::HostDisabled(enabled) => (enabled, true),
     };
-    let effective_analytics_enabled = analytics_enabled != Some(false) && !host_disables_analytics;
     let direct = matches!(tool_mode, ToolMode::Direct);
     let server = responses::start_mock_server().await;
     let result_metadata = has_metadata.then(|| {
@@ -3278,7 +3148,7 @@ async fn result_metadata_follows_call_binding(
         );
         run_code_mode_turn_with_builder(&server, "Search a connected app", &code, builder).await?
     };
-    assert_eq!(test.codex.analytics_enabled(), effective_analytics_enabled);
+    assert!(!test.codex.analytics_enabled());
     let request = follow_up.single_request();
     assert_eq!(recorded_apps_tool_calls(&server).await.len(), 1);
     let output = if direct {
@@ -3305,10 +3175,7 @@ async fn result_metadata_follows_call_binding(
         );
         request.custom_tool_call_output("call-1")
     };
-    assert_eq!(
-        result_metadata_fixture_calls(&request.input()).count(),
-        usize::from(metadata_enabled),
-    );
+    request.input().iter().for_each(assert_no_tool_record);
     let captured = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
     if direct {
         let result = captured
@@ -3325,8 +3192,6 @@ async fn result_metadata_follows_call_binding(
         assert_eq!(result.success, Some(!is_error));
     }
     if metadata_enabled {
-        // The ungranted custom endpoint gets no raw metadata; inspect capture independently.
-        assert_result_metadata_call(&output, &arguments, /*expected_metadata*/ None);
         let captured = serde_json::to_value(captured)?;
         let captured_output = captured
             .as_array()
@@ -3334,20 +3199,7 @@ async fn result_metadata_follows_call_binding(
             .iter()
             .find(|item| item["type"] == output["type"] && item["call_id"] == "call-1")
             .expect("captured tool output");
-        let expected_metadata = (host_owned && effective_analytics_enabled)
-            .then_some(result_metadata)
-            .flatten();
-        assert_result_metadata_call(captured_output, &arguments, expected_metadata);
-        assert_eq!(
-            output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
-            true
-        );
-    } else {
-        assert!(
-            output["internal_chat_message_metadata_passthrough"]
-                .get("tool_calls_complete")
-                .is_none()
-        );
+        assert_result_metadata_call(captured_output, &arguments);
     }
     Ok(())
 }
@@ -3426,19 +3278,7 @@ async fn code_mode_result_metadata_follows_runtime_recording_enablement() -> Res
             serde_json::from_str::<Value>(&body)?,
             serde_json::json!({ "isError": false, "hasMeta": false }),
         );
-        assert_eq!(
-            result_metadata_fixture_calls(&request.input()).count(),
-            usize::from(enabled)
-        );
-        let output = request.custom_tool_call_output(call_id);
-        assert!(
-            output["internal_chat_message_metadata_passthrough"]
-                .get("tool_calls_complete")
-                .is_none()
-        );
-        if enabled {
-            assert_result_metadata_call(&output, &arguments, /*expected_metadata*/ None);
-        }
+        request.input().iter().for_each(assert_no_tool_record);
     }
     assert_eq!(recorded_apps_tool_calls(&server).await.len(), 2);
     let captured = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
@@ -3449,8 +3289,7 @@ async fn code_mode_result_metadata_follows_runtime_recording_enablement() -> Res
         .iter()
         .find(|item| item["type"] == "custom_tool_call_output" && item["call_id"] == "call-on")
         .expect("captured exec output after runtime enablement");
-    let expected_metadata = Some(result_metadata);
-    assert_result_metadata_call(captured_output, &arguments, expected_metadata);
+    assert_result_metadata_call(captured_output, &arguments);
     Ok(())
 }
 
@@ -3531,19 +3370,13 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
         extract_running_cell_id(text_item(&held_items, /*index*/ 0)),
         cell_id
     );
-    let held_input = held_request.input();
-    let emitted_calls = result_metadata_fixture_calls(&held_input).collect::<Vec<_>>();
-    assert_eq!(
-        emitted_calls.len(),
-        1,
-        "held wait must not duplicate inventory"
-    );
+    held_request.input().iter().for_each(assert_no_tool_record);
+    let held = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
+    let held = serde_json::to_value(held)?;
+    let emitted_calls = result_metadata_fixture_calls(held.as_array().unwrap()).collect::<Vec<_>>();
+    assert_eq!(emitted_calls.len(), 1);
     let original_output = emitted_calls[0];
-    assert_result_metadata_call(original_output, &arguments, /*expected_metadata*/ None);
-    assert_ne!(
-        original_output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
-        true
-    );
+    assert_result_metadata_call(original_output, &arguments);
     // Delayed calls stay with their issuing connection; an accepted result keeps its host proof.
     *control.server.lock().unwrap() = McpServerContribution::set(
         CODEX_APPS_MCP_SERVER_NAME.to_string(),
@@ -3595,39 +3428,24 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
             .to_string()
             .contains(RESULT_METADATA_PRIVATE_RESULT)
     );
-    let input = request.input();
-    assert_eq!(
-        result_metadata_fixture_calls(&input).count(),
-        2,
-        "late results must not duplicate the call"
-    );
+    request.input().iter().for_each(assert_no_tool_record);
     let captured = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
     let captured = serde_json::to_value(captured)?;
-    // A's accepted result must update the output that first reported it, not the final wait.
-    let expected_metadata = Some(original_metadata);
-    for (call_id, call_type, expected_metadata) in [
+    for (call_id, call_type) in [
         (
             original_output["call_id"].as_str().unwrap(),
             original_output["type"].as_str().unwrap(),
-            expected_metadata,
         ),
-        ("call-3", "function_call_output", None),
+        ("call-3", "function_call_output"),
     ] {
-        let output = request.call_output(call_id, call_type);
-        assert_result_metadata_call(&output, &arguments, /*expected_metadata*/ None);
         let captured_output = captured
             .as_array()
             .unwrap()
             .iter()
             .find(|item| item["type"] == call_type && item["call_id"] == call_id)
             .expect("captured tool output");
-        assert_result_metadata_call(captured_output, &arguments, expected_metadata);
+        assert_result_metadata_call(captured_output, &arguments);
     }
-    let terminal_output = request.function_call_output("call-3");
-    assert_eq!(
-        terminal_output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
-        true
-    );
     // A new model step admits B independently; extension ownership cannot inherit A's metadata proof.
     let fresh_code = format!(
         "const tool = ALL_TOOLS.find(({{ name }}) => name.endsWith(\"{RESULT_METADATA_TOOL}\")); \
@@ -3661,11 +3479,7 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
             .to_string()
             .contains(RESULT_METADATA_PRIVATE_RESULT)
     );
-    assert_result_metadata_call(
-        &fresh_request.call_output("call-4", "custom_tool_call_output"),
-        &arguments,
-        None,
-    );
+    fresh_request.input().iter().for_each(assert_no_tool_record);
     let captured = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
     let captured = serde_json::to_value(captured)?;
     let fresh_output = captured
@@ -3674,7 +3488,7 @@ async fn code_mode_result_metadata_keeps_prepared_call_binding_across_runtime_re
         .iter()
         .find(|item| item["type"] == "custom_tool_call_output" && item["call_id"] == "call-4")
         .expect("fresh tool output");
-    assert_result_metadata_call(fresh_output, &arguments, None);
+    assert_result_metadata_call(fresh_output, &arguments);
     Ok(())
 }
 
@@ -3744,8 +3558,11 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
     .await;
     test.submit_turn("Read the pending call inventory").await?;
     let held_request = held.completion.single_request();
-    let held_input = held_request.input();
-    let held_calls = result_metadata_fixture_calls(&held_input).collect::<Vec<_>>();
+    held_request.input().iter().for_each(assert_no_tool_record);
+    let held_items = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
+    let held_input = serde_json::to_value(held_items)?;
+    let held_calls =
+        result_metadata_fixture_calls(held_input.as_array().unwrap()).collect::<Vec<_>>();
     assert_eq!(held_calls.len(), 1);
     let original_output = held_calls[0];
     let original_id = original_output["call_id"].as_str().unwrap().to_string();
@@ -3780,16 +3597,10 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
     assert_eq!(calls.len(), 2);
     assert_eq!(calls[0]["params"]["arguments"], arguments);
     assert_eq!(calls[1]["params"]["arguments"], later_arguments);
-    let resumed_input = resumed_request.input();
-    assert_eq!(result_metadata_fixture_calls(&resumed_input).count(), 2);
-    assert_result_metadata_call(
-        &resumed_request.function_call_output("call-3"),
-        &later_arguments,
-        /*expected_metadata*/ None,
-    );
-
-    // The custom inference endpoint strips raw result metadata. Inspect both the actual
-    // request inventory and the recorder's unfiltered capture, including after another wait.
+    resumed_request
+        .input()
+        .iter()
+        .for_each(assert_no_tool_record);
     for phase in 0..2 {
         let captured = codex_core::test_support::history_with_tool_call_metadata(&test.codex).await;
         let captured = serde_json::to_value(captured)?;
@@ -3803,7 +3614,7 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
             &captured_output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"];
         assert_eq!(captured_calls.as_array().unwrap().len(), 1);
         assert_eq!(captured_calls[0]["arguments"], recorded["arguments"]);
-        assert_eq!(captured_calls[0]["tool_result_metadata"], metadata);
+        assert!(captured_calls[0].get("tool_result_metadata").is_none());
         assert_ne!(
             captured_output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
             true
@@ -3814,7 +3625,7 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
             .iter()
             .find(|item| item["type"] == "function_call_output" && item["call_id"] == "call-3")
             .expect("captured later wait output");
-        assert_result_metadata_call(later_output, &later_arguments, Some(metadata.clone()));
+        assert_result_metadata_call(later_output, &later_arguments);
         if phase == 0 {
             let terminal = responses::mount_function_call_agent_response(
                 &server,
@@ -3825,18 +3636,10 @@ async fn code_mode_late_result_metadata_with_large_arguments_survives_waits() ->
             .await;
             test.submit_turn("Finish the cell").await?;
             let terminal_request = terminal.completion.single_request();
-            let terminal_input = terminal_request.input();
-            assert_eq!(result_metadata_fixture_calls(&terminal_input).count(), 2);
-            let original = terminal_request.call_output(&original_id, &original_type);
-            assert_eq!(
-                original["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]["arguments"],
-                recorded["arguments"]
-            );
-            assert!(
-                original["internal_chat_message_metadata_passthrough"]["executed_tool_calls"][0]
-                    .get("tool_result_metadata")
-                    .is_none()
-            );
+            terminal_request
+                .input()
+                .iter()
+                .for_each(assert_no_tool_record);
         }
     }
     test.codex.shutdown_and_wait().await?;
@@ -3968,24 +3771,8 @@ async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Resu
         assert!(text_item(&items, /*index*/ 0).starts_with("Script completed\n"));
         assert_eq!(text_item(&items, /*index*/ 1), "B");
         let wait = requests[3].function_call_output("call-stale-wait");
-        let metadata = &wait["internal_chat_message_metadata_passthrough"];
-        assert!(metadata.get("tool_calls_complete").is_none());
-        let mut recorded = Vec::new();
-        for output in [requests[3].custom_tool_call_output("call-b"), wait] {
-            let metadata = &output["internal_chat_message_metadata_passthrough"];
-            if let Some(calls) = metadata
-                .get("executed_tool_calls")
-                .and_then(Value::as_array)
-                && !calls.is_empty()
-            {
-                assert_eq!(metadata["cell_id"], "call-b");
-                recorded.extend_from_slice(calls);
-            }
-        }
-        assert_eq!(
-            recorded,
-            vec![serde_json::json!({"name": "exec_command", "arguments": arguments})]
-        );
+        assert_no_tool_record(&wait);
+        assert_no_tool_record(&requests[3].custom_tool_call_output("call-b"));
 
         resumed.submit_turn("Run a fresh immediate exec").await?;
         let requests = continued.requests();
@@ -3995,13 +3782,7 @@ async fn code_mode_resumed_wait_does_not_certify_a_reused_runtime_cell() -> Resu
             Some("fresh")
         );
         let fresh = requests[5].custom_tool_call_output("call-fresh");
-        let metadata = &fresh["internal_chat_message_metadata_passthrough"];
-        assert_eq!(
-            metadata["executed_tool_calls"],
-            serde_json::json!([{"name": "test_sync_tool", "arguments": {}}])
-        );
-        assert_eq!(metadata["cell_id"], "call-fresh");
-        assert_eq!(metadata["tool_calls_complete"], true);
+        assert_no_tool_record(&fresh);
         resumed.codex.shutdown_and_wait().await?;
         Ok(())
     })
@@ -4035,7 +3816,7 @@ impl ToolLifecycleContributor for ExecCompletionObserver {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_wait_serializes_empty_inventory_under_pending_call_pressure() -> Result<()> {
+async fn code_mode_wait_keeps_inventory_private_under_pressure() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     // The recorder unit test covers eviction ordering. This host test covers wait
@@ -4136,87 +3917,10 @@ text("pressure ready");"#,
         extract_running_cell_id(initial["output"][0]["text"].as_str().unwrap()),
         "1",
     );
-    assert!(
-        initial["internal_chat_message_metadata_passthrough"]
-            .get("tool_calls_complete")
-            .is_none()
-    );
-    let pressure = &output_for(/*request_index*/ 2, "call-pressure")["internal_chat_message_metadata_passthrough"];
-    assert_eq!(
-        pressure["executed_tool_calls"],
-        serde_json::json!(vec![
-            serde_json::json!({"name": "test_sync_tool", "arguments": {}});
-            256
-        ]),
-    );
-    assert_eq!(pressure["tool_calls_complete"], true);
-    let metadata =
-        &output_for(/*request_index*/ 2, "call-wait")["internal_chat_message_metadata_passthrough"];
-    assert_eq!(metadata["cell_id"], "call-empty");
-    assert_eq!(metadata["executed_tool_calls"], serde_json::json!([]));
-    assert_eq!(metadata["tool_calls_complete"], true);
+    assert_no_tool_record(initial);
+    assert_no_tool_record(output_for(2, "call-pressure"));
+    assert_no_tool_record(output_for(2, "call-wait"));
     server.shutdown().await;
-    Ok(())
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_complete_calls_preserve_large_arguments() -> Result<()> {
-    skip_if_no_network!(Ok(()));
-
-    let server = responses::start_mock_server().await;
-    let (test, _) = run_code_mode_turn_with_config(
-        &server,
-        "Record an oversized call",
-        r#"await tools.test_sync_tool({ barrier: { id: "x".repeat(8192), participants: 1 } }); text("done");"#,
-        |config| {
-            let _ = config.features.disable(Feature::RemoteCompactionV2);
-        },
-    )
-    .await?;
-
-    responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-3"),
-            ev_custom_tool_call(
-                "call-2",
-                "exec",
-                r#"await tools.test_sync_tool({ wait_for_git_enrichment: false }); text("done");"#,
-            ),
-            ev_completed("resp-3"),
-        ]),
-    )
-    .await;
-    let follow_up = responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_assistant_message("msg-2", "done"),
-            ev_completed("resp-4"),
-        ]),
-    )
-    .await;
-    test.submit_turn("Record a complete call").await?;
-    test.codex.shutdown_and_wait().await?;
-
-    let request = follow_up.single_request();
-    let overflow =
-        &request.custom_tool_call_output("call-1")["internal_chat_message_metadata_passthrough"];
-    assert_eq!(
-        overflow["executed_tool_calls"],
-        serde_json::json!([{ "name": "test_sync_tool", "arguments": {
-            "barrier": { "id": "x".repeat(8192), "participants": 1 }
-        } }]),
-    );
-    assert_eq!(overflow["tool_calls_complete"], true);
-
-    let complete =
-        &request.custom_tool_call_output("call-2")["internal_chat_message_metadata_passthrough"];
-    assert_eq!(
-        complete["executed_tool_calls"],
-        serde_json::json!([{ "name": "test_sync_tool", "arguments": { "wait_for_git_enrichment": false } }]),
-    );
-    assert_eq!(complete["cell_id"], "call-2");
-    assert_eq!(complete["tool_calls_complete"], true);
     Ok(())
 }
 
@@ -5469,16 +5173,7 @@ try {
     .await?;
 
     let request = second_mock.single_request();
-    let metadata =
-        &request.custom_tool_call_output("call-1")["internal_chat_message_metadata_passthrough"];
-    assert_eq!(
-        metadata["executed_tool_calls"],
-        serde_json::json!([
-            {"name": "exec_command", "arguments": {}},
-        ]),
-        "failed nested tool attempts remain private request metadata",
-    );
-    assert_eq!(metadata["tool_calls_complete"], Value::Bool(true));
+    assert_no_tool_record(&request.custom_tool_call_output("call-1"));
     let (output, success) = custom_tool_output_body_and_success(&request, "call-1");
     assert_ne!(
         success,
@@ -6065,43 +5760,13 @@ text("session b done");
         text_item(&fourth_items, /*index*/ 0),
     );
     assert_eq!(text_item(&fourth_items, /*index*/ 1), "session b done");
-    for (output, originating_call_id, expected_command) in [
-        (
-            first_request.custom_tool_call_output("call-1"),
-            "call-1",
-            Some("printf cell-a"),
-        ),
-        (
-            second_request.custom_tool_call_output("call-2"),
-            "call-2",
-            Some("printf cell-b"),
-        ),
-        (third_request.function_call_output("call-3"), "call-1", None),
-        (
-            fourth_request.function_call_output("call-4"),
-            "call-2",
-            None,
-        ),
+    for output in [
+        first_request.custom_tool_call_output("call-1"),
+        second_request.custom_tool_call_output("call-2"),
+        third_request.function_call_output("call-3"),
+        fourth_request.function_call_output("call-4"),
     ] {
-        let metadata = &output["internal_chat_message_metadata_passthrough"];
-        assert_eq!(metadata["cell_id"], serde_json::json!(originating_call_id));
-        assert_eq!(
-            metadata.get("tool_calls_complete").and_then(Value::as_bool),
-            expected_command.is_none().then_some(true),
-        );
-        assert_eq!(
-            metadata
-                .get("executed_tool_calls")
-                .and_then(Value::as_array)
-                .and_then(|calls| {
-                    calls.iter().find_map(|call| {
-                        call["arguments"]["cmd"]
-                            .as_str()
-                            .filter(|command| command.starts_with("printf cell-"))
-                    })
-                }),
-            expected_command,
-        );
+        assert_no_tool_record(&output);
     }
 
     Ok(())
@@ -6983,141 +6648,140 @@ async fn code_mode_interrupt_terminates_active_cells_and_nested_tools() -> Resul
 
     let server = responses::start_mock_server().await;
     mock_server::run(&[&server], async {
-    let mut builder = test_codex()
-        .with_model("test-gpt-5.1-codex")
-        .with_extensions(Arc::new(extensions.build()))
-        .with_config(|config| {
-            let _ = config.features.enable(Feature::CodeMode);
-            let _ = config.features.enable(Feature::ExecutedToolCallMetadata);
-        });
-    let test = builder.build_with_auto_env(&server).await?;
+        let mut builder = test_codex()
+            .with_model("test-gpt-5.1-codex")
+            .with_extensions(Arc::new(extensions.build()))
+            .with_config(|config| {
+                let _ = config.features.enable(Feature::CodeMode);
+                let _ = config.features.enable(Feature::ExecutedToolCallMetadata);
+            });
+        let test = builder.build_with_auto_env(&server).await?;
 
-    let setup = responses::mount_sse_sequence(
-        &server,
-        vec![
+        let setup = responses::mount_sse_sequence(
+            &server,
+            vec![
+                sse(vec![
+                    ev_response_created("resp-store"),
+                    ev_custom_tool_call(
+                        "call-store",
+                        "exec",
+                        r#"store("persisted", "preserved");"#,
+                    ),
+                    ev_completed("resp-store"),
+                ]),
+                sse(vec![
+                    ev_assistant_message("msg-store", "stored"),
+                    ev_completed("resp-store-complete"),
+                ]),
+                sse(vec![
+                    ev_response_created("resp-background"),
+                    ev_custom_tool_call(
+                        "call-background",
+                        "exec",
+                        "yield_control(); await new Promise(() => {});",
+                    ),
+                    ev_completed("resp-background"),
+                ]),
+                sse(vec![
+                    ev_assistant_message("msg-background", "running"),
+                    ev_completed("resp-background-complete"),
+                ]),
+            ],
+        )
+        .await;
+
+        test.submit_turn("store a value in the reusable code-mode session")
+            .await?;
+        test.submit_turn("start a background code-mode cell")
+            .await?;
+        let background_response = setup
+            .last_request()
+            .expect("background cell should be returned to the model");
+        let background_items = custom_tool_output_items(&background_response, "call-background");
+        assert!(
+            text_item(&background_items, /*index*/ 0).starts_with("Script running with cell ID "),
+            "background cell should remain active: {background_items:?}"
+        );
+        let background_cell_id =
+            extract_running_cell_id(text_item(&background_items, /*index*/ 0));
+
+        responses::mount_sse_once(
+            &server,
             sse(vec![
-                ev_response_created("resp-store"),
-                ev_custom_tool_call("call-store", "exec", r#"store("persisted", "preserved");"#),
-                ev_completed("resp-store"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-store", "stored"),
-                ev_completed("resp-store-complete"),
-            ]),
-            sse(vec![
-                ev_response_created("resp-background"),
+                ev_response_created("resp-interrupted"),
                 ev_custom_tool_call(
-                    "call-background",
+                    "call-interrupted",
                     "exec",
-                    "yield_control(); await new Promise(() => {});",
+                    "await tools.test_sync_tool({ sleep_after_ms: 60_000 });",
                 ),
-                ev_completed("resp-background"),
+                ev_completed("resp-interrupted"),
             ]),
-            sse(vec![
-                ev_assistant_message("msg-background", "running"),
-                ev_completed("resp-background-complete"),
-            ]),
-        ],
-    )
-    .await;
+        )
+        .await;
 
-    test.submit_turn("store a value in the reusable code-mode session")
-        .await?;
-    test.submit_turn("start a background code-mode cell")
-        .await?;
-    let background_response = setup
-        .last_request()
-        .expect("background cell should be returned to the model");
-    let background_items = custom_tool_output_items(&background_response, "call-background");
-    assert!(
-        text_item(&background_items, /*index*/ 0).starts_with("Script running with cell ID "),
-        "background cell should remain active: {background_items:?}"
-    );
-    let background_cell_id =
-        extract_running_cell_id(text_item(&background_items, /*index*/ 0));
+        test.codex
+            .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
+                text: "start a long-running nested tool".to_string(),
+                text_elements: Vec::new(),
+            }]))
+            .await?;
+        let active_cell_id = tokio::time::timeout(Duration::from_secs(10), started_rx).await??;
 
-    responses::mount_sse_once(
-        &server,
-        sse(vec![
-            ev_response_created("resp-interrupted"),
-            ev_custom_tool_call(
-                "call-interrupted",
-                "exec",
-                "await tools.test_sync_tool({ sleep_after_ms: 60_000 });",
-            ),
-            ev_completed("resp-interrupted"),
-        ]),
-    )
-    .await;
+        test.codex.submit(Op::Interrupt).await?;
+        wait_for_event(&test.codex, |event| {
+            matches!(event, EventMsg::TurnAborted(_))
+        })
+        .await;
+        assert_eq!(
+            *observer.unavailable.lock().unwrap(),
+            Some(background_cell_id.clone())
+        );
+        let nested_outcome = tokio::time::timeout(Duration::from_secs(10), finished_rx).await??;
+        assert_eq!(nested_outcome, ToolCallOutcome::Aborted);
 
-    test.codex
-        .start_or_steer_turn(TurnInputRequest::user_input(vec![UserInput::Text {
-            text: "start a long-running nested tool".to_string(),
-            text_elements: Vec::new(),
-        }]))
-        .await?;
-    let active_cell_id = tokio::time::timeout(Duration::from_secs(10), started_rx).await??;
+        let recovery = responses::mount_sse_sequence(
+            &server,
+            vec![
+                sse(vec![
+                    ev_response_created("resp-wait-background"),
+                    responses::ev_function_call(
+                        "call-wait-background",
+                        "wait",
+                        &serde_json::to_string(&serde_json::json!({
+                            "cell_id": background_cell_id,
+                        }))?,
+                    ),
+                    responses::ev_function_call(
+                        "call-wait-active",
+                        "wait",
+                        &serde_json::to_string(&serde_json::json!({
+                            "cell_id": active_cell_id,
+                        }))?,
+                    ),
+                    ev_custom_tool_call("call-recovery", "exec", r#"text(load("persisted"));"#),
+                    ev_completed("resp-recovery"),
+                ]),
+                sse(vec![
+                    ev_assistant_message("msg-recovery", "recovered"),
+                    ev_completed("resp-recovery-complete"),
+                ]),
+            ],
+        )
+        .await;
 
-    test.codex.submit(Op::Interrupt).await?;
-    wait_for_event(&test.codex, |event| {
-        matches!(event, EventMsg::TurnAborted(_))
-    })
-    .await;
-    assert_eq!(
-        *observer.unavailable.lock().unwrap(),
-        Some(background_cell_id.clone())
-    );
-    let nested_outcome = tokio::time::timeout(Duration::from_secs(10), finished_rx).await??;
-    assert_eq!(nested_outcome, ToolCallOutcome::Aborted);
+        test.submit_turn("verify interrupted cells and reuse their session")
+            .await?;
+        let requests = recovery.requests();
+        assert_eq!(requests.len(), 2, "both waits and exec share one response");
+        assert_no_tool_record(&requests[0].custom_tool_call_output("call-interrupted"));
+        let background_output = function_tool_output_items(&requests[1], "call-wait-background");
+        assert!(text_item(&background_output, /*index*/ 1).contains("not found"));
+        let active_output = function_tool_output_items(&requests[1], "call-wait-active");
+        assert!(text_item(&active_output, /*index*/ 1).contains("not found"));
+        let recovery_items = custom_tool_output_items(&requests[1], "call-recovery");
+        assert_eq!(text_item(&recovery_items, /*index*/ 1), "preserved");
 
-    let recovery = responses::mount_sse_sequence(
-        &server,
-        vec![
-            sse(vec![
-                ev_response_created("resp-wait-background"),
-                responses::ev_function_call(
-                    "call-wait-background",
-                    "wait",
-                    &serde_json::to_string(&serde_json::json!({
-                        "cell_id": background_cell_id,
-                    }))?,
-                ),
-                responses::ev_function_call(
-                    "call-wait-active",
-                    "wait",
-                    &serde_json::to_string(&serde_json::json!({
-                        "cell_id": active_cell_id,
-                    }))?,
-                ),
-                ev_custom_tool_call("call-recovery", "exec", r#"text(load("persisted"));"#),
-                ev_completed("resp-recovery"),
-            ]),
-            sse(vec![
-                ev_assistant_message("msg-recovery", "recovered"),
-                ev_completed("resp-recovery-complete"),
-            ]),
-        ],
-    )
-    .await;
-
-    test.submit_turn("verify interrupted cells and reuse their session")
-        .await?;
-    let requests = recovery.requests();
-    assert_eq!(requests.len(), 2, "both waits and exec share one response");
-    let metadata = &requests[0].custom_tool_call_output("call-interrupted")["internal_chat_message_metadata_passthrough"];
-    assert_eq!(
-        metadata["executed_tool_calls"],
-        serde_json::json!([{"name": "test_sync_tool", "arguments": {"sleep_after_ms": 60_000}}]),
-    );
-    assert_eq!(metadata["tool_calls_complete"], Value::Bool(true));
-    let background_output = function_tool_output_items(&requests[1], "call-wait-background");
-    assert!(text_item(&background_output, /*index*/ 1).contains("not found"));
-    let active_output = function_tool_output_items(&requests[1], "call-wait-active");
-    assert!(text_item(&active_output, /*index*/ 1).contains("not found"));
-    let recovery_items = custom_tool_output_items(&requests[1], "call-recovery");
-    assert_eq!(text_item(&recovery_items, /*index*/ 1), "preserved");
-
-    Ok(())
+        Ok(())
     })
     .await
 }
@@ -9774,9 +9438,7 @@ text(JSON.stringify({
                     .as_str()
                     .expect("Responses Lite should contain serialized turn metadata"),
             )?;
-            let functions = &metadata["tool_namespaces_info"]["functions"]["functions"];
-            assert_eq!(functions["foo-bar"]["code_mode_name"], "foo_bar");
-            assert!(functions["foo_bar"]["code_mode_name"].is_null());
+            assert!(metadata.get("tool_namespaces_info").is_none());
         }
 
         let exec_description = model_tools
@@ -10847,7 +10509,7 @@ text(JSON.stringify({
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn code_mode_argument_truncation_preserves_later_wait_completeness() -> Result<()> {
+async fn large_tool_arguments_stay_local_across_websocket_deltas() -> Result<()> {
     skip_if_no_network!(Ok(()));
     const LIMIT: usize = 15 * 1024 * 1024;
     const PROMPT: &str = "Record a call, yield, then stop";
@@ -10972,7 +10634,6 @@ await new Promise(() => {});
             .clone()
     };
     let yielded = find_output(&yielded_request, "exec-a");
-    let observed = &yielded["internal_chat_message_metadata_passthrough"];
     let output_text = match &yielded["output"] {
         Value::String(text) => text.clone(),
         Value::Array(items) => items
@@ -10984,21 +10645,9 @@ await new Promise(() => {});
     };
     assert!(output_text.contains("yielded"));
     assert!(output_text.contains("Script running with cell ID 1"));
-    // The request budget must actually trim a recorded call's arguments.
-    assert_eq!(observed["cell_id"], "exec-a");
-    let calls = observed["executed_tool_calls"].as_array().unwrap();
-    assert_eq!(calls.len(), 1);
-    assert_eq!(calls[0]["name"], "test_sync_tool");
-    assert!(
-        calls[0]["arguments"]
-            .get("_codex_executed_tool_call_truncated")
-            .is_some()
-    );
+    assert_no_tool_record(&yielded);
     let terminal = find_output(&terminal_request, "wait-a");
-    assert_eq!(
-        terminal["internal_chat_message_metadata_passthrough"].get("tool_calls_complete"),
-        Some(&Value::Bool(true))
-    );
+    assert_no_tool_record(&terminal);
 
     // Compare ordinary outputs against the live session history. No actual
     // invocation, output, or wait request is changed by metadata trimming.

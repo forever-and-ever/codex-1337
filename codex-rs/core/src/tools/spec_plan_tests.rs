@@ -37,9 +37,6 @@ use crate::WaitForEnvironmentToolConfig;
 use crate::config::CurrentTimeReminderConfig;
 use crate::environment_selection::EnvironmentAttachment;
 use crate::environment_selection::TurnEnvironmentState;
-use crate::responses_metadata::TurnToolFunctionInfo;
-use crate::responses_metadata::TurnToolNamespacesInfo;
-use crate::responses_metadata::TurnToolSource;
 use crate::session::step_context::StepContext;
 use crate::session::tests::make_session_and_context;
 use crate::session::tests::mcp_config_for_test;
@@ -75,7 +72,6 @@ struct ToolPlanProbe {
     namespace_functions: BTreeMap<String, Vec<String>>,
     registered_names: Vec<String>,
     exposures: BTreeMap<String, ToolExposure>,
-    tool_namespaces_info: Option<TurnToolNamespacesInfo>,
     code_mode_tool_names: BTreeMap<String, ToolName>,
     nested_tools: Vec<codex_code_mode::RosterEntry>,
     tool_mode: ToolMode,
@@ -131,7 +127,6 @@ impl ToolPlanProbe {
             namespace_functions,
             registered_names,
             exposures,
-            tool_namespaces_info: router.tool_namespaces_info().cloned(),
             code_mode_tool_names: router.code_mode_tool_names().as_ref().clone(),
             nested_tools: router.nested_tools().to_vec(),
             tool_mode: router.tool_mode(),
@@ -628,10 +623,6 @@ async fn dynamic_only_policy_keeps_the_client_handler_when_names_collide() {
         .await
         .expect("a fixed catalog can be restricted at each step");
     assert_eq!(router.tool_mode(), ToolMode::Direct);
-    let info = router
-        .tool_namespaces_info()
-        .expect("requested tool metadata");
-    assert!(info["functions"].functions["update_plan"].direct);
     let specs = router.model_visible_specs();
     let [ToolSpec::Function(tool)] = specs.as_ref() else {
         panic!("expected only the supplied function");
@@ -1955,81 +1946,9 @@ async fn code_mode_tool_search_respects_exclusions_and_requires_deferred_tools()
 }
 
 #[tokio::test]
-async fn tool_namespaces_info_is_opt_in_and_tracks_mcp_exposure() {
-    for (enabled, use_responses_lite) in [(false, true), (true, false), (true, true)] {
-        let plan = probe_with(
-            |turn| {
-                update_config(turn, |config| {
-                    config.tool_registry.turn_metadata_includes_tool_info = enabled;
-                });
-                set_feature(turn, Feature::CodeMode, /*enabled*/ true);
-                update_turn_settings_for_test(turn, |settings| {
-                    Arc::make_mut(&mut settings.model_info).supports_search_tool = true;
-                    Arc::make_mut(&mut settings.model_info).use_responses_lite = use_responses_lite;
-                });
-            },
-            ToolPlanInputs {
-                tool_runtimes: vec![
-                    mcp_runtime("registry", "mcp__registry", "direct", ToolExposure::Direct),
-                    mcp_runtime(
-                        "registry",
-                        "mcp__registry",
-                        "deferred",
-                        ToolExposure::Deferred,
-                    ),
-                ],
-                ..ToolPlanInputs::default()
-            },
-        )
-        .await;
-
-        let Some(namespaces) = plan.tool_namespaces_info else {
-            assert!(
-                !enabled || !use_responses_lite,
-                "opted-in Responses Lite planning should return namespaces"
-            );
-            continue;
-        };
-        assert!(enabled && use_responses_lite);
-
-        let namespace = namespaces
-            .get("mcp__registry")
-            .expect("MCP namespace should be included");
-        assert_eq!(namespace.name, "mcp__registry");
-        assert_eq!(
-            namespace.functions.get("direct"),
-            Some(&TurnToolFunctionInfo {
-                name: "direct".to_string(),
-                direct: true,
-                code_mode_name: Some("mcp__registry__direct".to_string()),
-                deferred: false,
-                source: TurnToolSource::Mcp {
-                    server_name: "registry".to_string(),
-                },
-            })
-        );
-        assert_eq!(
-            namespace.functions.get("deferred"),
-            Some(&TurnToolFunctionInfo {
-                name: "deferred".to_string(),
-                direct: false,
-                code_mode_name: Some("mcp__registry__deferred".to_string()),
-                deferred: true,
-                source: TurnToolSource::Mcp {
-                    server_name: "registry".to_string(),
-                },
-            })
-        );
-    }
-}
-
-#[tokio::test]
-async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
+async fn candidate_model_plan_leaves_selected_model_and_tools_unchanged() {
     let (_session, mut turn) = make_session_and_context().await;
     set_features(&mut turn, &[Feature::ShellTool, Feature::UnifiedExec]);
-    update_config(&mut turn, |config| {
-        config.tool_registry.turn_metadata_includes_tool_info = true;
-    });
     update_turn_settings_for_test(&mut turn, |settings| {
         let model = Arc::make_mut(&mut settings.model_info);
         model.tool_mode = Some(ToolMode::Direct);
@@ -2059,20 +1978,6 @@ async fn candidate_model_plan_leaves_selected_model_and_inventory_unchanged() {
     assert_eq!(candidate.tool_mode, ToolMode::CodeModeOnly);
     assert!(candidate.requires_code_mode_worker);
     assert!(candidate.has_terminal_controls);
-    assert_eq!(
-        candidate
-            .tool_namespaces_info
-            .as_ref()
-            .expect("candidate inventory")["functions"]
-            .functions["apply_patch"],
-        TurnToolFunctionInfo {
-            name: "apply_patch".to_string(),
-            direct: false,
-            code_mode_name: Some("apply_patch".to_string()),
-            deferred: false,
-            source: TurnToolSource::Harness,
-        }
-    );
     assert_eq!(turn.model_info(), &selected_model);
     assert_eq!(
         ToolPlanProbe::from_router(plan_with_model(
@@ -2570,9 +2475,6 @@ async fn code_mode_uses_the_first_normalized_tool_identity() {
     ] {
         let plan = probe_with(
             |turn| {
-                update_config(turn, |config| {
-                    config.tool_registry.turn_metadata_includes_tool_info = true;
-                });
                 set_feature(turn, Feature::CodeMode, /*enabled*/ true);
                 if code_mode_only {
                     set_feature(turn, Feature::CodeModeOnly, /*enabled*/ true);
@@ -2612,28 +2514,10 @@ async fn code_mode_uses_the_first_normalized_tool_identity() {
             },
         );
 
-        let tool_namespaces = plan
-            .tool_namespaces_info
-            .as_ref()
-            .expect("opted-in Responses Lite plan should contain the supported tools");
         assert_eq!(
             plan.code_mode_tool_names.get("normalized_alias__lookup"),
             Some(&winner_name),
         );
-        assert_eq!(
-            tool_namespaces["normalized-alias"].functions["lookup"]
-                .code_mode_name
-                .as_deref(),
-            Some("normalized_alias__lookup"),
-        );
-        assert!(
-            tool_namespaces
-                .get("normalized_alias")
-                .and_then(|namespace| namespace.functions.get("lookup"))
-                .and_then(|function| function.code_mode_name.as_ref())
-                .is_none()
-        );
-
         if !code_mode_only && !shadow_is_deferred {
             let ToolSpec::Namespace(namespace) = plan.visible_spec("normalized_alias") else {
                 panic!("expected the shadowed dynamic tool to remain directly visible");

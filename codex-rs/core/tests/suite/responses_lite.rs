@@ -22,8 +22,6 @@ use codex_protocol::protocol::Op;
 use codex_protocol::user_input::UserInput;
 use codex_web_search_extension::install as install_web_search_extension;
 use core_test_support::apps_test_server::AppsTestServer;
-use core_test_support::apps_test_server::SEARCH_CALENDAR_CREATE_TOOL;
-use core_test_support::apps_test_server::SEARCH_CALENDAR_NAMESPACE;
 use core_test_support::apps_test_server::apps_enabled_builder;
 use core_test_support::responses;
 use core_test_support::skip_if_no_network;
@@ -220,7 +218,7 @@ async fn base_instructions_use_input_items(responses_lite: bool) -> Result<()> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn responses_lite_includes_tool_namespaces_info_when_enabled() -> Result<()> {
+async fn responses_lite_never_reports_tool_ownership() -> Result<()> {
     skip_if_no_network!(Ok(()));
 
     let server = responses::start_mock_server().await;
@@ -256,23 +254,7 @@ async fn responses_lite_includes_tool_namespaces_info_when_enabled() -> Result<(
             .as_str()
             .context("Responses request should include turn metadata")?,
     )?;
-    let calendar = &turn_metadata["tool_namespaces_info"][SEARCH_CALENDAR_NAMESPACE];
-
-    assert_eq!(calendar["name"], SEARCH_CALENDAR_NAMESPACE);
-    assert_eq!(
-        calendar["functions"][SEARCH_CALENDAR_CREATE_TOOL],
-        serde_json::json!({
-            "name": SEARCH_CALENDAR_CREATE_TOOL,
-            "direct": true,
-            "deferred": false,
-            "code_mode_name": "mcp__codex_apps__calendar_create_event",
-            "source": {
-                "kind": "mcp",
-                "server_name": "codex_apps",
-            },
-        })
-    );
-
+    assert!(turn_metadata.get("tool_namespaces_info").is_none());
     let compatibility_metadata: Value = serde_json::from_str(
         request
             .header("x-codex-turn-metadata")

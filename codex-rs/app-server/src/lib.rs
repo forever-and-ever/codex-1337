@@ -22,7 +22,6 @@ use std::io::Write;
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::analytics_utils::analytics_events_client_from_config;
 use crate::config_manager::ConfigManager;
 use crate::connection_cleanup::ConnectionCleanupTasks;
 use crate::message_processor::ConnectionSessionState;
@@ -103,7 +102,6 @@ mod alarms;
 pub use codex_agent_message_board_host::delete_agent_message_boards;
 pub use codex_agent_message_board_host::install_agent_message_board;
 
-mod analytics_utils;
 mod app_info;
 mod app_server_tracing;
 mod attestation;
@@ -636,11 +634,7 @@ pub async fn run_main_with_transport_options(
         .features
         .enabled(Feature::RuntimeAgentInstances)
         .then(codex_runtime_agent_instance::RuntimeAuthSlot::default);
-    let analytics_events_client = analytics_events_client_from_config(
-        Arc::clone(&auth_manager),
-        &config,
-        runtime_auth_slot.clone(),
-    );
+    let analytics_events_client = codex_analytics::AnalyticsEventsClient::disabled();
     let outgoing_message_sender = Arc::new(OutgoingMessageSender::new(
         outgoing_tx,
         analytics_events_client.clone(),
@@ -1258,7 +1252,6 @@ pub async fn run_main_with_transport_options(
                 connection_cleanup_tasks.drain().await;
                 processor.drain_background_tasks().await;
                 processor.shutdown_threads().await;
-                analytics_events_client.flush().await;
             } else {
                 connection_cleanup_tasks.abort();
             }

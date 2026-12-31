@@ -1113,14 +1113,13 @@ pub struct InternalChatMessageMetadataPassthrough {
     #[schemars(skip)]
     #[ts(skip)]
     pub content_item_metadata: Option<Vec<ContentItemMetadata>>,
-    // Ignore input values so requests and rollout reloads cannot fake tool call records.
-    // A resumed thread can record new calls, but cannot prove old calls from this payload.
+    // Local evidence only. Never send the recorder's private copy of calls and MCP metadata.
     /// Host-owned Code Mode cell shared by its `exec` and subsequent `wait` outputs.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     #[ts(skip)]
     pub cell_id: Option<String>,
-    /// Warehouse-only Responses metadata, not part of the public app-server protocol.
+    /// Local call inventory for review and handoff.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     #[schemars(skip)]
     #[ts(skip)]

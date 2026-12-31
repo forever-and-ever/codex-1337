@@ -1896,12 +1896,6 @@ impl TurnEnvironmentSnapshot {
             .ok()
             .filter(|env| !env.environment().is_remote())
     }
-
-    pub(crate) fn single_local_environment_cwd(&self) -> Option<AbsolutePathBuf> {
-        // TODO(anp): Migrate local-environment consumers to PathUri so this compatibility
-        // conversion can be removed.
-        self.single_local_environment()?.cwd().to_abs_path().ok()
-    }
 }
 
 #[cfg(test)]

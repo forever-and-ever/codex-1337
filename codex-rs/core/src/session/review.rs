@@ -167,14 +167,6 @@ pub(super) async fn spawn_review_thread(
         },
     };
     let tc = Arc::new(review_turn_context);
-    if tc
-        .initial_environments
-        .single_local_environment_cwd()
-        .is_some()
-    {
-        tc.turn_metadata_state
-            .spawn_git_enrichment_task(Arc::clone(&sess.services.git_root_discovery));
-    }
     sess.abort_all_tasks(TurnAbortReason::Replaced).await;
     sess.clear_connector_selection().await;
     if let Err(error) = sess.check_agent_mail_task_start().await {

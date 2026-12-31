@@ -2153,12 +2153,7 @@ async fn startup_prewarm_connects_before_delayed_mcp_tools_then_reuses_socket(
             .as_str()
             .context("prewarm should include turn metadata")?,
     )?;
-    if use_responses_lite {
-        assert!(
-            metadata["tool_namespaces_info"][namespace]["functions"]["echo"].is_object(),
-            "Responses Lite prewarm metadata should reflect discovered MCP tools: {metadata:?}"
-        );
-    }
+    assert!(metadata.get("tool_namespaces_info").is_none());
 
     fixture.submit_text_turn("hello").await?;
     let first_turn = tokio::time::timeout(

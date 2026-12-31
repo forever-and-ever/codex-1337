@@ -13,6 +13,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CUT_PREFIXES = (
+    "codex-rs/analytics/src/accepted_lines",
+    "codex-rs/analytics/src/analytics_capture",
+    "codex-rs/analytics/src/product_attribution",
+    "codex-rs/analytics/src/reducer",
+    "codex-rs/analytics/src/scoped_delivery",
+    "codex-rs/app-server/src/analytics_utils",
+    "codex-rs/ext/git-attribution/",
+    "codex-rs/utils/git-discovery/",
+    "codex-rs/core/src/tools/tool_namespaces_info",
     "codex-rs/ext/goal/",
     "codex-rs/app-server/src/request_processors/thread_goal_processor",
     "codex-rs/tui/src/chatwidget/goal_",
@@ -91,7 +100,6 @@ CUT_SNAPSHOTS = (
 )
 UNHOOKED = "codex-rs/external-agent-migration/"
 PROTOCOL_COMPATIBILITY = (
-    "codex-rs/analytics/",
     "codex-rs/app-server-protocol/",
     "codex-rs/app-server/src/message_processor.rs",
     "codex-rs/app-server/src/in_process.rs",
@@ -105,6 +113,8 @@ IMPORT_REFERENCE = re.compile(
     re.IGNORECASE,
 )
 CUT_REFERENCES = re.compile(
+    r"/codex/analytics-events|/(?:api/codex|wham)/settings/user\b"
+    r"|\b(?:codex_git_attribution|codex_utils_git_discovery|GitEnrichmentPolicy)\b|"
     r"\b(?:ambient_pet|tui_pet|pet_picker|pet_selection)\w*|\btextarea_right_reserve\b"
     r"|\b(?:TuiPetAnchor|PetSelected|PetDisabled|PetPreview\w*|ConfiguredPetLoaded)\b"
     r"|\b(?:mod gcp|GcpModelProvider|GcpSetupParams|GcpSetupResponse|gcp_setup)\b"
@@ -190,8 +200,25 @@ def main() -> int:
         failures.append("Codex Cloud crate restored to Cargo.lock")
     if re.search(r'^name = "(?:codex-statsig|oai-statsig-rust-client)"$', lock, re.M):
         failures.append("Statsig remote gate client restored to Cargo.lock")
+    if re.search(r'^name = "codex-(?:git-attribution|utils-git-discovery)"$', lock, re.M):
+        failures.append("Git attribution or workspace reporting crate restored")
+    # The compatibility shim needs event types, never a transport, runtime or credential source.
+    allowed = {
+        "codex-app-server-protocol",
+        "codex-plugin",
+        "codex-plugin-archive-verification",
+        "codex-protocol",
+        "codex-utils-path-uri",
+        "serde",
+    }
+    for package in tomllib.loads(lock)["package"]:
+        if package["name"] == "codex-analytics":
+            for dependency in package.get("dependencies", []):
+                if dependency.split()[0] not in allowed:
+                    failures.append(f"unexpected analytics dependency: {dependency}")
     features = (ROOT / "codex-rs/features/src/lib.rs").read_text()
     for feature in (
+        "CodexGitCommit",
         "ExternalAgentMemoryImport",
         "ExternalMigration",
         "GcpSetupWizard",

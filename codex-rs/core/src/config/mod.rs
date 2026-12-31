@@ -1262,9 +1262,7 @@ pub struct Config {
     /// or placeholder replacement will occur for fast keypress bursts.
     pub disable_paste_burst: bool,
 
-    /// When `false`, disables OpenAI analytics across Codex product surfaces on this machine.
-    /// Custom OTLP metrics exporters are controlled by `otel.metrics_exporter`.
-    /// Voluntarily left as Optional because the default value might depend on the client.
+    /// Legacy preference for local consumers. It cannot enable product reporting.
     pub analytics_enabled: Option<bool>,
 
     /// Configured discoverable tools for tool suggestions.
@@ -1278,7 +1276,7 @@ pub struct Config {
 pub struct ToolRegistryConfig {
     /// Fail the turn when multiple tools share the same effective name.
     pub error_on_tool_collisions: bool,
-    /// Include authoritative tool information in per-turn request metadata.
+    /// Retain strict namespace-owner checks for callers opting into the former inventory.
     pub turn_metadata_includes_tool_info: bool,
 }
 

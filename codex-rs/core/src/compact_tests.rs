@@ -28,7 +28,7 @@ use test_case::test_case;
 #[test_case(true; "metadata enabled")]
 #[test_case(false; "metadata disabled after capture")]
 #[tokio::test]
-async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
+async fn local_compaction_retries_preserve_instructions_without_tool_records(
     metadata_enabled: bool,
 ) -> anyhow::Result<()> {
     skip_if_no_network!(Ok(()));
@@ -95,7 +95,6 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
         items.push(output);
     }
     let cell = CellId::new("local-compaction-cell".to_string());
-    let nested_call = ExecutedToolCall::new("nested_tool".to_string(), json!({}));
     let recorder = &session.services.executed_tool_calls;
     recorder.start_cell(&cell, "exec");
     recorder.record_tool_call(
@@ -126,16 +125,11 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
         .record_conversation_items(&turn, turn.model_info(), &items)
         .await;
     let live_history = session.clone_history().await;
-    let mut expected_code_mode_output = live_history
+    let expected_code_mode_output = live_history
         .raw_items()
         .find(|item| matches!(item, ResponseItem::CustomToolCallOutput { .. }))
         .expect("Code Mode output recorded")
         .clone();
-    if metadata_enabled {
-        expected_code_mode_output.append_executed_tool_calls(vec![nested_call]);
-        expected_code_mode_output.set_tool_call_cell_id("exec");
-        expected_code_mode_output.mark_tool_calls_complete();
-    }
     let outputs = live_history
         .raw_items()
         .filter_map(|item| match item {
@@ -208,13 +202,11 @@ async fn local_compaction_retries_preserve_instructions_and_tool_metadata(
         );
     }
     for mut output in outputs {
-        if !metadata_enabled {
-            let metadata = output["internal_chat_message_metadata_passthrough"]
-                .as_object_mut()
-                .expect("source metadata");
-            metadata.remove("executed_tool_calls");
-            metadata.remove("tool_calls_complete");
-        }
+        let metadata = output["internal_chat_message_metadata_passthrough"]
+            .as_object_mut()
+            .expect("source metadata");
+        metadata.remove("executed_tool_calls");
+        metadata.remove("tool_calls_complete");
         let call_id = output["call_id"].as_str().expect("source call id");
         for request in &requests {
             let compact_output = request.function_call_output(call_id);

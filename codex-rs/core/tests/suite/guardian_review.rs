@@ -1006,7 +1006,7 @@ async fn guardian_review_recovers_after_compaction(
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
+async fn guardian_and_parent_exclude_local_tool_records() -> Result<()> {
     skip_if_no_network!(Ok(()));
     skip_if_wine_exec!(
         Ok(()),
@@ -1069,29 +1069,14 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
     test.submit_text_turn("Update the plan, then request a reviewed command")
         .await?;
 
-    let expected_calls = json!([{"name": "update_plan", "arguments": plan_args}]);
     let requests = responses.requests();
     assert_eq!(requests.len(), 5);
     let parent_output = requests[1].function_call_output("plan");
     assert_eq!(parent_output["output"], "Plan updated");
-    assert_eq!(
-        parent_output["internal_chat_message_metadata_passthrough"]["executed_tool_calls"],
-        expected_calls,
-    );
-    assert_eq!(
-        parent_output["internal_chat_message_metadata_passthrough"]["tool_calls_complete"],
-        true,
-    );
+    assert_eq!(super::direct_tool_metadata::tool_call_metadata(parent_output), json!({}));
     let guardian_output = requests[3].function_call_output("guardian-command");
     let guardian_text = guardian_output["output"].as_str().expect("command output");
     assert_eq!(guardian_text, "guardian-metadata-own-call");
-    assert_eq!(
-        super::direct_tool_metadata::tool_call_metadata(guardian_output),
-        json!({
-            "executed_tool_calls": [{"name": "exec_command", "arguments": guardian_tool_args}],
-            "tool_calls_complete": true,
-        }),
-    );
     for guardian_request in &requests[2..4] {
         assert_eq!(
             guardian_request.body_json()["client_metadata"]["x-openai-subagent"],
@@ -1099,9 +1084,6 @@ async fn guardian_requests_record_only_their_own_tool_calls() -> Result<()> {
         );
         assert!(guardian_request.body_contains_text("Plan updated"));
         for item in guardian_request.input() {
-            if item["type"] == "function_call_output" && item["call_id"] == "guardian-command" {
-                continue;
-            }
             let metadata = &item["internal_chat_message_metadata_passthrough"];
             for field in ["executed_tool_calls", "tool_calls_complete", "cell_id"] {
                 assert!(

@@ -12,8 +12,6 @@ use std::sync::atomic::Ordering;
 
 use codex_protocol::models::ResponseItem;
 use codex_protocol::protocol::TokenUsage;
-use http::HeaderMap;
-use http::HeaderValue;
 use serde::Serialize;
 use serde::Serializer;
 use serde::ser::Error;
@@ -28,8 +26,6 @@ use crate::payload::RawPayloadKind;
 use crate::raw_event::RawTraceEventContext;
 use crate::raw_event::RawTraceEventPayload;
 use crate::writer::TraceWriter;
-
-const INFERENCE_CALL_ID_HEADER: &str = "x-codex-inference-call-id";
 
 /// Turn-local inference tracing context.
 ///
@@ -197,31 +193,6 @@ impl InferenceTraceAttempt {
     /// Whether terminal trace records need the completed output items.
     pub fn needs_output_items(&self) -> bool {
         self.is_enabled()
-    }
-
-    fn inference_call_id(&self) -> Option<&str> {
-        match &self.state {
-            InferenceTraceAttemptState::Disabled
-            | InferenceTraceAttemptState::Compaction { .. } => None,
-            InferenceTraceAttemptState::Enabled(attempt) => {
-                Some(attempt.inference_call_id.as_str())
-            }
-        }
-    }
-
-    /// Adds rollout-trace propagation headers for this attempt when tracing is enabled.
-    pub fn add_request_headers(&self, headers: &mut HeaderMap) {
-        let Some(inference_call_id) = self.inference_call_id() else {
-            return;
-        };
-        let Ok(inference_call_id) = HeaderValue::from_str(inference_call_id) else {
-            // These IDs are generated internally as UUID strings, so rejection
-            // should be impossible in practice. Tracing remains best-effort,
-            // though, and must never make provider requests fail.
-            return;
-        };
-
-        headers.insert(INFERENCE_CALL_ID_HEADER, inference_call_id);
     }
 
     /// Captures the exact Responses wire JSON and its pre-formatting Core prompt.
@@ -519,44 +490,6 @@ mod tests {
     use super::*;
     use crate::model::ExecutionStatus;
     use crate::replay_bundle;
-
-    #[test]
-    fn disabled_attempt_adds_no_request_headers() {
-        let mut headers = HeaderMap::new();
-
-        InferenceTraceAttempt::disabled().add_request_headers(&mut headers);
-
-        assert!(headers.is_empty());
-    }
-
-    #[test]
-    fn enabled_attempt_adds_inference_request_header() -> anyhow::Result<()> {
-        let temp = TempDir::new()?;
-        let writer = Arc::new(TraceWriter::create(
-            temp.path(),
-            "trace-1".to_string(),
-            "rollout-1".to_string(),
-            "thread-root".to_string(),
-        )?);
-        let context = InferenceTraceContext::enabled(
-            writer,
-            "thread-root".to_string(),
-            "turn-1".to_string(),
-            "gpt-test".to_string(),
-            "test-provider".to_string(),
-        );
-        let attempt = context.start_attempt();
-        let mut headers = HeaderMap::new();
-
-        attempt.add_request_headers(&mut headers);
-
-        let header = headers
-            .get(INFERENCE_CALL_ID_HEADER)
-            .expect("inference header present");
-        assert_eq!(Some(header.to_str()?), attempt.inference_call_id());
-        assert!(Uuid::parse_str(header.to_str()?).is_ok());
-        Ok(())
-    }
 
     #[test]
     fn enabled_context_records_replayable_inference_attempt() -> anyhow::Result<()> {

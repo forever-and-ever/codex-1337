@@ -149,11 +149,10 @@ fn tool_log_payload_redacts_plaintext_multi_agent_messages() {
             codex_protocol::openai_models::ToolMode::Direct,
             BTreeMap::new(),
             None,
-            None,
             &[],
         );
         let error = router
-        .build_tool_call(&ResponseItem::FunctionCall {
+            .build_tool_call(&ResponseItem::FunctionCall {
                 id: None,
                 status: None,
                 encrypted_content: None,
@@ -477,7 +476,6 @@ fn build_tool_call_resolves_mcp_resource_namespace_after_model_switch() -> anyho
             ToolMode::Direct,
             BTreeMap::new(),
             /*exec_definitions*/ None,
-            /*tool_namespaces_info*/ None,
             &[],
         );
         let call = router

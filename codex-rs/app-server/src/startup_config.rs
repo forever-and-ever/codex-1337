@@ -20,7 +20,6 @@ use codex_config::NoopThreadConfigLoader;
 use codex_core::config::find_codex_home;
 use codex_login::AuthManager;
 use codex_login::default_client::SetOriginatorError;
-use codex_login::default_client::USER_AGENT_SUFFIX;
 use codex_login::default_client::set_default_client_residency_requirement;
 use codex_login::default_client::set_default_originator;
 use codex_login::is_workload_identity_selected;
@@ -201,9 +200,6 @@ fn startup_manager(
             Err(SetOriginatorError::InvalidHeaderValue) => {
                 return Err(crate::error_code::invalid_params("invalid client name"));
             }
-        }
-        if let Ok(mut suffix) = USER_AGENT_SUFFIX.lock() {
-            *suffix = Some(format!("{}; {}", client.name, client.version));
         }
     }
     let loader_overrides = crate::loader_overrides_with_test_user_config_file(

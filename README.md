@@ -20,4 +20,4 @@ oh and supports Claude lmao
 
 [Build and install on Linux](docs/install.md)
 
-**Removed:** thread goals, cloud tasks, managed worktrees, IDE capture, external-agent imports and feedback uploads.
+**Removed:** thread goals, cloud tasks, managed worktrees, IDE capture, external-agent imports, automatic Git attribution, [product analytics](docs/fork.md#outgoing-data) and feedback uploads.

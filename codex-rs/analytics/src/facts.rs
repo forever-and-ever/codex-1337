@@ -1,15 +1,3 @@
-use crate::events::AppServerRpcTransport;
-use crate::events::CodexRuntimeMetadata;
-use crate::events::GuardianReviewEventParams;
-use crate::guardian_v2::GuardianV2Event;
-use codex_app_server_protocol::ClientRequest;
-use codex_app_server_protocol::ClientResponsePayload;
-use codex_app_server_protocol::InitializeParams;
-use codex_app_server_protocol::JSONRPCErrorError;
-use codex_app_server_protocol::RequestId;
-use codex_app_server_protocol::ServerNotification;
-use codex_app_server_protocol::ServerRequest;
-use codex_app_server_protocol::ServerResponse;
 use codex_plugin::PluginTelemetryMetadata;
 use codex_plugin_archive_verification::PluginInstallTelemetry;
 use codex_protocol::config_types::ApprovalsReviewer;
@@ -19,8 +7,6 @@ use codex_protocol::config_types::ReasoningSummary;
 use codex_protocol::config_types::ServiceTier;
 use codex_protocol::error::CodexErr;
 pub use codex_protocol::error::CodexErrKind;
-use codex_protocol::error::CodexErrorDetails;
-use codex_protocol::error::CodexErrorSubreason;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::openai_models::ReasoningEffort;
 use codex_protocol::protocol::AskForApproval;
@@ -34,7 +20,6 @@ use codex_protocol::protocol::SkillScope;
 use codex_protocol::protocol::SubAgentSource;
 use codex_protocol::protocol::ThreadSource;
 use codex_protocol::protocol::TokenUsage;
-use codex_protocol::request_permissions::RequestPermissionsResponse;
 use codex_utils_path_uri::PathUri;
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -215,15 +200,9 @@ pub struct TurnResolvedConfigFact {
     pub windows_mxc_opt_out: bool,
     pub collaboration_mode: ModeKind,
     pub personality: Option<Personality>,
-    pub workspace_kind: Option<String>,
     pub is_first_turn: bool,
 }
 
-/// A live, read-only view of a turn's analytics metadata.
-///
-/// Implementations must return `None` for unknown or ambiguous roots. The reducer
-/// reads this when constructing each event because steering can invalidate a root
-/// after the turn's configuration has been resolved.
 pub trait TurnAnalyticsMetadata: Send + Sync {
     fn root_turn_id(&self) -> Option<String>;
     /// The caller-provided trigger recorded when this turn started.
@@ -268,41 +247,11 @@ pub struct TurnProfileFact {
 }
 
 #[derive(Clone)]
-pub struct TurnCodexErrorFact {
-    pub(crate) turn_id: String,
-    pub(crate) thread_id: String,
-    pub(crate) error: TurnCodexError,
-}
+pub struct TurnCodexErrorFact;
 
 impl TurnCodexErrorFact {
-    pub fn from_codex_err(thread_id: String, turn_id: String, error: &CodexErr) -> Self {
-        Self {
-            turn_id,
-            thread_id,
-            error: TurnCodexError::from_codex_err(error),
-        }
-    }
-}
-
-#[derive(Clone)]
-pub(crate) struct TurnCodexError {
-    pub(crate) kind: CodexErrKind,
-    pub(crate) subreason: Option<CodexErrorSubreason>,
-    pub(crate) http_status_code: Option<u16>,
-    pub(crate) usage_limit_window_minutes: Option<u16>,
-}
-
-impl TurnCodexError {
-    fn from_codex_err(error: &CodexErr) -> Self {
-        Self {
-            kind: error.into(),
-            subreason: error.subreason(),
-            http_status_code: error.http_status_code_value(),
-            usage_limit_window_minutes: match error.details() {
-                CodexErrorDetails::UsageLimitReached(error) => error.limit_window_minutes,
-                _ => None,
-            },
-        }
+    pub fn from_codex_err(_thread_id: String, _turn_id: String, _error: &CodexErr) -> Self {
+        Self
     }
 }
 
@@ -528,116 +477,6 @@ pub struct CodexCompactionEvent {
     pub completed_at: u64,
     pub duration_ms: Option<u64>,
 }
-
-#[allow(dead_code)]
-pub(crate) enum AnalyticsFact {
-    Initialize {
-        connection_id: u64,
-        params: InitializeParams,
-        product_client_id: String,
-        runtime: CodexRuntimeMetadata,
-        rpc_transport: AppServerRpcTransport,
-    },
-    ClientRequest {
-        connection_id: u64,
-        request_id: RequestId,
-        request: Box<ClientRequest>,
-    },
-    ExplicitClientInterruptRequest {
-        connection_id: u64,
-        request_id: RequestId,
-        turn_id: String,
-        requested_at_ms: u64,
-    },
-    ClientResponse {
-        connection_id: u64,
-        request_id: RequestId,
-        response: Box<ClientResponsePayload>,
-        thread_originator: Option<String>,
-    },
-    ErrorResponse {
-        connection_id: u64,
-        request_id: RequestId,
-        error: JSONRPCErrorError,
-        error_type: Option<AnalyticsJsonRpcError>,
-    },
-    ServerRequest {
-        connection_id: u64,
-        request: Box<ServerRequest>,
-    },
-    ServerResponse {
-        completed_at_ms: u64,
-        response: Box<ServerResponse>,
-    },
-    EffectivePermissionsApprovalResponse {
-        completed_at_ms: u64,
-        request_id: RequestId,
-        response: Box<RequestPermissionsResponse>,
-    },
-    ServerRequestAborted {
-        completed_at_ms: u64,
-        request_id: RequestId,
-    },
-    RealtimeHandoffRequested {
-        thread_id: String,
-    },
-    RealtimeSessionStarted {
-        thread_id: String,
-        realtime_session_id: Option<String>,
-        started_at: u64,
-    },
-    RealtimeSessionUpdated {
-        thread_id: String,
-        realtime_session_id: String,
-    },
-    RealtimeSessionClosed {
-        thread_id: String,
-        closed_at: u64,
-    },
-    Notification(Box<ServerNotification>),
-    // Facts that do not naturally exist on the app-server protocol surface, or
-    // would require non-trivial protocol reshaping on this branch.
-    Custom(CustomAnalyticsFact),
-}
-
-pub(crate) enum CustomAnalyticsFact {
-    ArtifactOperation(ArtifactOperationInput),
-    CodeModeToolCall(CodeModeToolCallFact),
-    ControlToolCall(ControlToolCallFact),
-    SubAgentThreadStarted(SubAgentThreadStartedInput),
-    Compaction(Box<CodexCompactionEvent>),
-    ThreadHintStatus(Box<crate::thread_hint::ThreadHintStatusEvent>),
-    McpRuntimeRefresh(Box<crate::mcp_runtime_refresh::McpRuntimeRefreshEvent>),
-    GuardianReview(Box<GuardianReviewEventParams>),
-    GuardianV2(Box<GuardianV2Event>),
-    TurnResolvedConfig(Box<TurnResolvedConfigFact>),
-    TurnTokenUsage(Box<TurnTokenUsageFact>),
-    TurnProfile(Box<TurnProfileFact>),
-    TurnCodexError(Box<TurnCodexErrorFact>),
-    AcceptedUserInput {
-        turn_id: String,
-        used_dictation: Option<bool>,
-    },
-    ImagePreparation(Box<ImagePreparationFact>),
-    SkillInvoked(SkillInvokedInput),
-    AppMentioned(AppMentionedInput),
-    AppUsed(AppUsedInput),
-    McpToolCallElicitation(McpToolCallElicitation),
-    HookRun(HookRunInput),
-    PluginUsed(PluginUsedInput),
-    PluginInstallRequested(PluginInstallRequestedInput),
-    PluginStateChanged(PluginStateChangedInput),
-    PluginInstallFailed(PluginInstallFailedInput),
-    PluginMeasurements(PluginMeasurementsInput),
-    ExternalAgentConfigImportCompleted(ExternalAgentConfigImportCompletedInput),
-    ExternalAgentConfigImportFailure(ExternalAgentConfigImportFailureInput),
-}
-
-pub(crate) struct ArtifactOperationInput {
-    pub tracking: TrackEventsContext,
-    pub operation: ArtifactOperation,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct PluginMeasurementRow {
     pub measurement_name: String,
@@ -659,38 +498,12 @@ pub struct PluginMeasurementsInput {
     pub rows: Vec<PluginMeasurementRow>,
 }
 
-pub(crate) struct SkillInvokedInput {
-    pub tracking: TrackEventsContext,
-    pub invocations: Vec<SkillInvocation>,
-}
-
-pub(crate) struct AppMentionedInput {
-    pub tracking: TrackEventsContext,
-    pub mentions: Vec<AppInvocation>,
-}
-
-pub(crate) struct AppUsedInput {
-    pub tracking: TrackEventsContext,
-    pub app: AppInvocation,
-    pub elicitation_type: Option<ElicitationType>,
-}
-
-pub(crate) struct HookRunInput {
-    pub tracking: TrackEventsContext,
-    pub hook: HookRunFact,
-}
-
 pub struct HookRunFact {
     pub event_name: HookEventName,
     pub hook_source: HookSource,
     pub handler_type: HookHandlerType,
     pub execution_mode: HookExecutionMode,
     pub status: HookRunStatus,
-}
-
-pub(crate) struct PluginUsedInput {
-    pub tracking: TrackEventsContext,
-    pub plugin: PluginTelemetryMetadata,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -715,11 +528,6 @@ pub struct PluginInstallRequestedPlugin {
     pub connector_ids: Vec<String>,
 }
 
-pub(crate) struct PluginInstallRequestedInput {
-    pub tracking: TrackEventsContext,
-    pub request: PluginInstallRequested,
-}
-
 /// Plugin identity and verification details carried by plugin lifecycle events.
 pub struct PluginEventMetadata {
     pub plugin: PluginTelemetryMetadata,
@@ -735,47 +543,9 @@ impl From<PluginTelemetryMetadata> for PluginEventMetadata {
     }
 }
 
-pub(crate) struct PluginStateChangedInput {
-    pub plugin: PluginEventMetadata,
-    pub state: PluginState,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginInstallSource {
     Manual,
     ExternalAgentMigration,
-}
-
-pub(crate) struct PluginInstallFailedInput {
-    pub plugin: PluginEventMetadata,
-    pub source: PluginInstallSource,
-    pub error_type: String,
-    pub sub_error_type: Option<String>,
-}
-
-pub struct ExternalAgentConfigImportCompletedInput {
-    pub import_id: String,
-    pub source: String,
-    pub provider_id: String,
-    pub item_type: String,
-    pub success_count: usize,
-    pub failed_count: usize,
-}
-
-pub struct ExternalAgentConfigImportFailureInput {
-    pub import_id: String,
-    pub source: String,
-    pub provider_id: String,
-    pub item_type: String,
-    pub failure_stage: String,
-    pub error_type: String,
-    pub sub_error_type: Option<String>,
-}
-
-pub(crate) enum PluginState {
-    Installed,
-    Uninstalled,
-    Enabled,
-    Disabled,
 }

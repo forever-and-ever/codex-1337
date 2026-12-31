@@ -447,11 +447,7 @@ async fn schedule_startup_prewarm_inner(
     let (window_id, window_number, context_window_id) = session.current_window().await;
     let mut handshake_metadata = startup_turn_context
         .turn_metadata_state
-        .to_responses_metadata(
-            session.installation_id.clone(),
-            window_id,
-            CodexResponsesRequestKind::Prewarm,
-        );
+        .to_responses_metadata(window_id, CodexResponsesRequestKind::Prewarm);
     crate::turn_metadata::ExecutionMetadata::from_settings(&startup_turn_context.initial_settings)
         .apply_to(&mut handshake_metadata);
     let handshake_metadata = session.with_window_and_fork_metadata(

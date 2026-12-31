@@ -511,11 +511,6 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
                 "internal_chat_message_metadata_passthrough": {
                     "turn_id": turn_id,
                     "create_time": output_create_time,
-                    "executed_tool_calls": [{
-                        "name": format!("{namespace}__{tool_name}"),
-                        "arguments": input,
-                    }],
-                    "tool_calls_complete": true,
                 },
             }),
         )
@@ -553,21 +548,11 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
     let escaped_request = escaped_mock.single_request();
     assert_eq!(
         tool_call_metadata(escaped_request.custom_tool_call_output(call_id)),
-        json!({
-            "executed_tool_calls": [{
-                "name": format!("{namespace}__{tool_name}"),
-                "arguments": input,
-            }],
-            "tool_calls_complete": true,
-        }),
+        json!({}),
     );
-    let expected_escaped_calls = json!([{
-        "name": format!("{namespace}__{tool_name}"),
-        "arguments": escaped_input,
-    }]);
     assert_eq!(
         tool_call_metadata(escaped_request.custom_tool_call_output(escaped_call_id)),
-        json!({"executed_tool_calls": expected_escaped_calls, "tool_calls_complete": true}),
+        json!({}),
     );
 
     let direct_exec_call_id = "custom-direct-exec";
@@ -614,16 +599,7 @@ async fn namespaced_custom_tool_call_preserves_namespace_through_dispatch_and_re
         direct_exec_output["output"],
         json!("unsupported custom tool call: exec"),
     );
-    assert_eq!(
-        tool_call_metadata(direct_exec_output),
-        json!({
-            "executed_tool_calls": [{
-                "name": codex_code_mode::PUBLIC_TOOL_NAME,
-                "arguments": input,
-            }],
-            "tool_calls_complete": true,
-        }),
-    );
+    assert_eq!(tool_call_metadata(direct_exec_output), json!({}),);
 
     Ok(())
 }

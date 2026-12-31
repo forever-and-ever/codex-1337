@@ -270,7 +270,6 @@ pub(crate) async fn finalize(
                 ReasoningSummary::None,
                 /*service_tier*/ None,
                 &metadata,
-                /*include_internal*/ true,
             )?;
             request.tools = Some(crate::client::guardian_replay_tools(
                 declaration,

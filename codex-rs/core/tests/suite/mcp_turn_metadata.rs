@@ -75,7 +75,6 @@ use core_test_support::responses::ev_function_call;
 use core_test_support::responses::ev_function_call_with_namespace;
 use core_test_support::responses::ev_response_created;
 use core_test_support::responses::mount_sse_sequence;
-use core_test_support::responses::received_analytics_events;
 use core_test_support::responses::sse;
 use core_test_support::responses::sse_completed;
 use core_test_support::responses::start_mock_server;
@@ -93,7 +92,6 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::Mutex;
-use std::time::Duration;
 use test_case::test_case;
 use tokio::sync::mpsc;
 use tokio::sync::oneshot;
@@ -103,9 +101,6 @@ use wiremock::ResponseTemplate;
 use wiremock::matchers::body_partial_json;
 use wiremock::matchers::method;
 use wiremock::matchers::path_regex;
-
-use super::mcp_auth_elicitation::analytics_client;
-use super::mcp_auth_elicitation::track_thread_start;
 
 #[test_case(ResponseProcessMode::Streaming; "streaming")]
 #[test_case(ResponseProcessMode::AfterCompleteResponse; "after_response_completion")]
@@ -1193,7 +1188,6 @@ async fn apps_prompt_with_auto_review_routes_actual_mcp_approval_to_guardian(
         .with_priority(/*priority*/ 1)
         .mount(&server)
         .await;
-    let analytics = analytics_client(&server).await;
     let call_id = "calendar-default-auto-review";
     const ESCAPED_TITLE_REPEATS: usize = 180;
     let action_cannot_fit = planned_action_entry_tokens == Some(1);
@@ -1247,7 +1241,6 @@ async fn apps_prompt_with_auto_review_routes_actual_mcp_approval_to_guardian(
     let responses = mount_sse_sequence(&server, events).await;
 
     let mut builder = search_capable_apps_builder(apps_server.chatgpt_base_url.clone())
-        .with_analytics_events_client(analytics.clone())
         .with_config(move |config| {
             let (reviewer, app_reviewer) = if protected_model {
                 (ApprovalsReviewer::AutoReview, ApprovalsReviewer::User)
@@ -1304,7 +1297,6 @@ approvals_reviewer = "auto_review"
         );
     }
     let test = builder.build_with_auto_env(&server).await?;
-    track_thread_start(&analytics, &test)?;
 
     submit_user_turn(
         &test,
@@ -1330,17 +1322,6 @@ approvals_reviewer = "auto_review"
         matches!(route_event, EventMsg::TurnComplete(_)),
         "expected Guardian to resolve the MCP approval without a user prompt"
     );
-    const ANALYTICS_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
-    tokio::time::timeout(ANALYTICS_FLUSH_TIMEOUT, analytics.flush()).await?;
-    let reviews = received_analytics_events(&server, "codex_guardian_review").await;
-    assert_eq!(
-        reviews
-            .iter()
-            .map(|event| event["event_params"]["reviewed_action_truncated"].as_bool())
-            .collect::<Vec<_>>(),
-        vec![Some(expect_preview)]
-    );
-
     if action_cannot_fit {
         let output = responses
             .requests()

@@ -45,7 +45,6 @@ use codex_skills_extension::HostSkillsService;
 use codex_state::SessionModelIdMapping;
 use codex_thread_store::LiveThread;
 use codex_thread_store::ThreadStore;
-use codex_utils_git_discovery::GitRootDiscovery;
 use tokio::runtime::Handle;
 use tokio::sync::Mutex;
 
@@ -69,7 +68,6 @@ pub(crate) struct SessionServices {
     pub(crate) openai_file_upload_client_pool: RouteAwareClientPool,
     pub(crate) models_manager: SharedModelsManager,
     pub(crate) agent_models_managers: crate::agent::model_catalog::AgentModelsManagers,
-    pub(crate) git_root_discovery: Arc<GitRootDiscovery>,
     pub(crate) session_telemetry: SessionTelemetry,
     pub(crate) tool_approvals: Mutex<ApprovalStore>,
     /// Shared with captured steps so later calls observe newly approved permissions.

@@ -162,7 +162,6 @@ fn direct_router(registry: ToolRegistry, specs: Vec<ToolSpec>) -> ToolRouter {
         ToolMode::Direct,
         BTreeMap::new(),
         None,
-        None,
         &[],
     )
 }

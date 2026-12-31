@@ -1,6 +1,5 @@
 use super::MessageProcessor;
 use super::MessageProcessorArgs;
-use crate::analytics_utils::analytics_events_client_from_config;
 use crate::config_manager::ConfigManager;
 use crate::outgoing_message::ConnectionId;
 use crate::outgoing_message::OutgoingMessageSender;
@@ -39,11 +38,7 @@ pub(super) async fn build_test_processor(
         Arg0DispatchPaths::default(),
         Arc::new(codex_config::NoopThreadConfigLoader),
     );
-    let analytics_events_client = analytics_events_client_from_config(
-        Arc::clone(&auth_manager),
-        config.as_ref(),
-        /*runtime_auth_slot*/ None,
-    );
+    let analytics_events_client = codex_analytics::AnalyticsEventsClient::disabled();
     let outgoing = Arc::new(OutgoingMessageSender::new(
         outgoing_tx,
         analytics_events_client.clone(),

@@ -72,7 +72,6 @@ members = [
     "feature-floor",
     "ext/extension-api",
     "ext/multi-env-copy-file",
-    "ext/git-attribution",
     "ext/guardian-reviewer",
     "ext/guardian-v2",
     "ext/guardian-v3",
@@ -136,7 +135,6 @@ members = [
     "utils/cache",
     "utils/cached-str",
     "utils/critical-path",
-    "utils/git-discovery",
     "utils/head-tail-buffer",
     "utils/image",
     "utils/json-equality",
@@ -249,7 +247,6 @@ codex-execpolicy-rules = { path = "execpolicy-rules" }
 codex-extension-api = { path = "ext/extension-api" }
 codex-extension-items = { path = "ext/items" }
 codex-multi-env-copy-file = { path = "ext/multi-env-copy-file" }
-codex-git-attribution = { path = "ext/git-attribution" }
 codex-guardian-reviewer = { path = "ext/guardian-reviewer" }
 codex-guardian-v2 = { path = "ext/guardian-v2" }
 codex-guardian-v3 = { path = "ext/guardian-v3" }
@@ -327,7 +324,6 @@ codex-utils-cli = { path = "utils/cli" }
 codex-utils-critical-path = { path = "utils/critical-path" }
 codex-utils-elapsed = { path = "utils/elapsed" }
 codex-utils-fuzzy-match = { path = "utils/fuzzy-match" }
-codex-utils-git-discovery = { path = "utils/git-discovery" }
 codex-utils-head-tail-buffer = { path = "utils/head-tail-buffer" }
 codex-utils-home-dir = { path = "utils/home-dir" }
 codex-utils-image = { path = "utils/image" }

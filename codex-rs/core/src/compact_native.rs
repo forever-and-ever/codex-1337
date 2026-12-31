@@ -310,10 +310,9 @@ async fn attempt(
         cyber_access_program: turn_context.cyber_access_program,
         prompt_cache_ttl: turn_context.prompt_cache_ttl,
     });
-    let mut responses_metadata = sess
+    let responses_metadata = sess
         .compaction_responses_metadata(step_context, compaction_metadata)
         .await;
-    responses_metadata.tool_namespaces_info = tool_router.tool_namespaces_info().cloned();
     let output = Box::pin(request(
         sess,
         step_context,

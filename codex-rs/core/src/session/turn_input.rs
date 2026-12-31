@@ -160,7 +160,6 @@ impl PreparedTurnInputSettings {
     ) -> CodexResult<Option<Arc<TurnContext>>> {
         let TurnStartOptions {
             client_turn_id,
-            inferred_workspace_kind,
             turn_trigger,
             final_output_json_schema,
             direct_only_tool_namespaces,
@@ -235,11 +234,6 @@ impl PreparedTurnInputSettings {
                 replacement: Some(inherited_client_metadata),
                 ..Default::default()
             });
-        if let Some(kind) = inferred_workspace_kind {
-            turn_context
-                .turn_metadata_state
-                .set_inferred_workspace_kind(kind);
-        }
         if let Some(turn_trigger) = turn_trigger {
             turn_context
                 .turn_metadata_state
@@ -628,7 +622,7 @@ async fn start_or_steer(
             };
             turn_context
                 .turn_metadata_state
-                .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
+                .update_responsesapi_client_metadata(responsesapi_client_metadata);
             session
                 .maybe_emit_model_warnings_for_turn(turn_context.as_ref())
                 .await;
@@ -841,7 +835,7 @@ async fn start_if_idle(
     }
     turn_context
         .turn_metadata_state
-        .apply_start_responsesapi_client_metadata(responsesapi_client_metadata);
+        .update_responsesapi_client_metadata(responsesapi_client_metadata);
     session
         .maybe_emit_model_warnings_for_turn(turn_context.as_ref())
         .await;

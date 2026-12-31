@@ -92,8 +92,8 @@ pub mod legacy_core {
     }
 }
 
-// Covers the embedded drain, its analytics flush, and final task join.
-const IN_PROCESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(45);
+// Both embedded drains, final join and scheduling slack.
+const IN_PROCESS_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(20);
 
 pub use codex_app_server_remote_client::AppServerEvent;
 pub use codex_app_server_remote_client::RequestResult;

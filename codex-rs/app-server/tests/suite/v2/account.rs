@@ -804,17 +804,6 @@ async fn respond_to_refresh_request(
     Ok(())
 }
 
-async fn mount_disabled_attribution_settings(mock_server: &MockServer) {
-    app_test_support::mount_workspace_routing(mock_server).await;
-    Mock::given(method("GET"))
-        .and(path("/backend-api/wham/settings/user"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "commit_attribution_enabled": false,
-        })))
-        .mount(mock_server)
-        .await;
-}
-
 #[test_case("/v1"; "responses")]
 #[test_case("/backend-api/codex"; "discovery")]
 #[tokio::test]
@@ -855,7 +844,7 @@ async fn external_auth_refreshes_on_unauthorized(model_path: &str) -> Result<()>
         },
     )
     .await;
-    mount_disabled_attribution_settings(&backend).await;
+    app_test_support::mount_workspace_routing(&backend).await;
 
     let initial_access_token = encode_id_token(
         &ChatGptIdTokenClaims::new()
@@ -989,7 +978,7 @@ async fn external_auth_refresh_error_fails_turn() -> Result<()> {
         }));
         let _responses_mock =
             responses::mount_response_sequence(&mock_server, vec![unauthorized]).await;
-        mount_disabled_attribution_settings(&mock_server).await;
+        app_test_support::mount_workspace_routing(&mock_server).await;
 
         let initial_access_token = encode_id_token(
             &ChatGptIdTokenClaims::new()
@@ -1104,7 +1093,7 @@ async fn external_auth_refresh_mismatched_workspace_fails_turn() -> Result<()> {
         }));
         let _responses_mock =
             responses::mount_response_sequence(&mock_server, vec![unauthorized]).await;
-        mount_disabled_attribution_settings(&mock_server).await;
+        app_test_support::mount_workspace_routing(&mock_server).await;
 
         let initial_access_token = encode_id_token(
             &ChatGptIdTokenClaims::new()
@@ -1224,7 +1213,7 @@ async fn external_auth_refresh_invalid_access_token_fails_turn() -> Result<()> {
         }));
         let _responses_mock =
             responses::mount_response_sequence(&mock_server, vec![unauthorized]).await;
-        mount_disabled_attribution_settings(&mock_server).await;
+        app_test_support::mount_workspace_routing(&mock_server).await;
 
         let initial_access_token = encode_id_token(
             &ChatGptIdTokenClaims::new()

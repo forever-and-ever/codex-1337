@@ -1510,7 +1510,6 @@ async fn intercepted_patch_hook_cancellation_reports_execution_outcome(
         codex_protocol::openai_models::ToolMode::Direct,
         BTreeMap::new(),
         /*exec_definitions*/ None,
-        /*tool_namespaces_info*/ None,
         &[],
     ));
     let step = StepContext::for_test(turn).with_tool_router_for_test(router);
