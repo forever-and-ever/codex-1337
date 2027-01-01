@@ -79,9 +79,14 @@ pub(super) fn cut(selected: bool, present: bool, covered: bool) -> bool {
 
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
-        #![verifier::proof_note("A turn may narrow a write, never manufacture one")]
-        out == (grant && turn),
+        #![verifier::proof_note("Dispatch the exact grant or reject the changed binding")]
+        out.is_some() <==> same_object && (!grant || !read_only),
+        out.is_some() ==> out.unwrap() == grant,
 ))]
-pub(super) fn writable(grant: bool, turn: bool) -> bool {
-    grant && turn
+pub(super) fn writable(grant: bool, same_object: bool, read_only: bool) -> Option<bool> {
+    if same_object && !(grant && read_only) {
+        Some(grant)
+    } else {
+        None
+    }
 }

@@ -2,7 +2,7 @@
 
 Open `/lands` on the desktop and choose a land. Enter toggles a provider,
 Depot worker or personal skill. **New chats** cycles through Full Access,
-Read Only and Workspace. End, Enter saves. Esc discards.
+Ask me and Approve for me. End, Enter saves. Esc discards.
 
 Or edit `~/.config/codex-lands/settings/lands.toml`. Both interfaces use
 this file. Leave section names and IDs alone. Save by atomic rename; a
@@ -14,8 +14,8 @@ one valid table affects only that land.
   in nor chooses a payer. Changes apply at grant publication. A saved
   switch does not confirm publication or recall earlier disclosures.
 - **New chats** start with Full Access inside the land unless restricted.
-  Workspace limits writes to the workspace; Read Only requires approval
-  for edits. Execution policy still applies. A chat's explicit choice wins.
+  Ask me and Approve for me restrict networking and select who reviews
+  actions. All three use the land's filesystem. A chat's explicit choice wins.
 - **Depot** installs workers from approved snapshots. Each land keeps
   its own credentials and data. Removing a worker stops new calls after
   publication and broker refresh. It does not erase the worker's data.
@@ -60,7 +60,7 @@ The corresponding section in `settings/lands.toml`:
 [design]
 id = "12abcdef1234567890abcdef"
 providers = { chatgpt = true, claude = false, openrouter = false }
-tools = "workspace"
+tools = "ask"
 depot = ["papercuts"]
 skills = ["cad"]
 ~~~
@@ -71,8 +71,9 @@ Publication delivers only the selected snapshots. Host keeps its own
 skills. For programmatic writes, lock the settings directory and replace
 the file atomically. Keep both directories private to the operator.
 
-Tool values are `read-only`, `workspace` and `full-access`. The installed
-limit caps the default; enforce hard constraints in the worker. Keep the
+Use `ask`, `guardian` or `full-access` for the default. An old `read-only`
+or `workspace` choice becomes Ask me on a full installation. The installed
+limit still caps the default; enforce hard constraints in the worker. Keep the
 provider limit within the worker's fixed scope and the publisher policy.
 Install both records for every managed land **before** upgrading the
 publisher. It selects credentials and workers only within both records

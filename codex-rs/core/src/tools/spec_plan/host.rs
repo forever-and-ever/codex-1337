@@ -8,6 +8,7 @@ use codex_extension_api::ToolPolicy;
 use codex_host_access::Action;
 use codex_host_access::Suggestion;
 use codex_prompts::ResolvedModelMessages;
+use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::AskForApproval;
 use codex_protocol::tool_policy::ToolPolicyCeiling;
 use codex_tools::FunctionCallError;
@@ -23,6 +24,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use serde_json::json;
 
+use crate::session::step_context::StepContext;
 use crate::tools::context::ToolInvocation;
 use crate::tools::context::ToolPayload;
 use crate::tools::registry::CoreToolRuntime;
@@ -112,6 +114,51 @@ struct Request {
     paths: Vec<Suggestion>,
 }
 
+// Admission is all-or-nothing. An external constraint incompatible with
+// this executor must not turn a reported write grant into a read-only mount.
+fn admits_view(step: &StepContext) -> bool {
+    let config = &step.turn.config;
+    let requirements = config.config_layer_stack.requirements();
+    let policy = step
+        .turn
+        .permission_profile_for_environments(&step.environments)
+        .file_system_sandbox_policy();
+    if !policy.has_full_disk_read_access()
+        || matches!(
+            step.settings.approval_policy(),
+            AskForApproval::UnlessTrusted
+        )
+        || requirements.auto_review_required_for_model(&step.settings.model_info.slug)
+        || step.turn.strict_auto_review_enabled()
+    {
+        return false;
+    }
+    if let Some(batch) = codex_host_access::batch() {
+        return matches!(batch, codex_host_access::Batch::Files(files)
+            if !files.writable() || policy.has_full_disk_write_access());
+    }
+    let permissions = &config.permissions;
+    config
+        .config_layer_stack
+        .requirements_toml()
+        .allowed_permission_profiles
+        .is_none()
+        && permissions.active_permission_profile().is_none_or(|p| {
+            p.extends.is_none() && crate::config::is_builtin_permission_profile_name(&p.id)
+        })
+        && permissions
+            .permission_profile_state()
+            .constrained_profile()
+            .is_none()
+        && permissions
+            .can_set_permission_profile(&PermissionProfile::Disabled)
+            .is_ok()
+        && requirements
+            .approvals_reviewer
+            .can_set(&codex_protocol::config_types::ApprovalsReviewer::User)
+            .is_ok()
+}
+
 impl FileTool {
     const fn name(self) -> &'static str {
         match self {
@@ -127,6 +174,9 @@ impl FileTool {
         let ToolPayload::Function { arguments } = &invocation.payload else {
             return Err(fault("Expected JSON arguments."));
         };
+        if !admits_view(&invocation.step_context) {
+            return Err(fault("This policy does not allow the Host file view."));
+        }
         let family = codex_host_access::family(&invocation.session.thread_id().to_string())
             .map_err(|_| fault("No active Host family."))?;
         match self {
@@ -149,37 +199,14 @@ impl FileTool {
             }
             Self::Exec | Self::Read | Self::Save => {}
         }
-        let step = &invocation.step_context;
-        let limits = step
-            .turn
-            .permission_profile_for_environments(&step.environments)
-            .file_system_sandbox_policy();
-        if !limits.has_full_disk_read_access()
-            || matches!(
-                step.settings.approval_policy(),
-                AskForApproval::UnlessTrusted
-            )
-        {
-            return Err(fault(
-                "This permission profile does not permit a Host file view.",
-            ));
-        }
-        let write = limits.has_full_disk_write_access();
         let parse = || fault("Invalid arguments for this Host tool.");
         let action = match self {
             Self::Read => Action::Read(serde_json::from_str(arguments).map_err(|_| parse())?),
-            Self::Save if write => {
-                Action::Save(serde_json::from_str(arguments).map_err(|_| parse())?)
-            }
-            Self::Save => {
-                return Err(fault(
-                    "The current permission profile limits grants to read-only.",
-                ));
-            }
+            Self::Save => Action::Save(serde_json::from_str(arguments).map_err(|_| parse())?),
             Self::Exec => Action::Exec(serde_json::from_str(arguments).map_err(|_| parse())?),
             Self::List | Self::Request => return Err(parse()),
         };
-        let outcome = tokio::time::timeout(Duration::from_secs(120), family.run(action, write))
+        let outcome = tokio::time::timeout(Duration::from_secs(120), family.run(action))
             .await.map_err(|_| fault("Host action exceeded two minutes."))?
             .map_err(|_| fault(if codex_host_access::batch().is_some() {
                 "Cannot prepare the fixed file view. Check the granted paths and mounts."

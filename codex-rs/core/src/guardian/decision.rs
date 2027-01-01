@@ -53,6 +53,9 @@ pub(crate) fn decide_approval(
     reasons: ApprovalRequestReasons,
     mut options: GuardianReviewOptions,
 ) -> futures::future::BoxFuture<'static, Option<ReviewDecision>> {
+    if crate::host_files::active() {
+        return Box::pin(async { Some(ReviewDecision::Abort) });
+    }
     let mut context: GuardianReviewContext = context.into();
     let request: ReviewAction = request.into();
     // Bind the invocation before scheduling. Async review cleanup can outlive

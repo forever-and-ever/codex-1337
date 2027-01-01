@@ -15,6 +15,7 @@ use std::time::Instant;
 use anyhow::Result;
 use codex_host_access::Draft;
 use codex_host_access::Family;
+use codex_host_access::Ticket;
 use codex_install_context::host_session;
 use crossterm::event::KeyCode;
 use crossterm::event::KeyEvent;
@@ -32,6 +33,7 @@ use crate::app_event::AppEvent;
 use crate::app_event_sender::AppEventSender;
 use crate::bottom_pane::BottomPaneView;
 use crate::bottom_pane::CancellationEvent;
+use crate::bottom_pane::FileWait;
 use crate::bottom_pane::TextArea;
 use crate::bottom_pane::ViewPresentation;
 use crate::keymap::KeymapContextSet;
@@ -67,36 +69,59 @@ impl ChatWidget {
         let family = self.file_family();
         let count = family.and_then(Family::count).unwrap_or_default();
         let unit = if count == 1 { "path" } else { "paths" };
-        let alert = if family.is_some_and(Family::waiting) {
-            " /access?"
-        } else {
-            ""
-        };
-        format!(" HOST {count} {unit}{alert} ")
+        let waiting = self.has_active_view()
+            && self.bottom_pane.active_view_id() != Some(VIEW)
+            && self.bottom_pane.file_wait.is_some();
+        let hint = if waiting { " /access" } else { "" };
+        format!(" HOST {count} {unit}{hint} ")
     }
 
-    pub(crate) fn open_access(&mut self, notice: bool) {
+    pub(crate) fn open_access(&mut self) {
         if !host_session::active() {
             return;
         }
         let Some(family) = self.file_family() else {
-            if !notice {
-                self.add_info_message("Send the first message before sharing files.".into(), None);
-            }
+            self.add_info_message("Send the first message before sharing files.".into(), None);
             return;
         };
-        if notice && (!family.waiting() || self.has_active_view() || !self.composer_is_empty()) {
-            self.frame_requester.schedule_frame();
-            return;
-        }
-        self.show_file_access(family);
+        self.show_file_access(family, family.pending_request());
     }
 
-    fn show_file_access(&mut self, family: Family) {
+    /// Notices only wake the renderer. Reconcile *after* popping finished
+    /// views so a second request cannot get stranded behind the first.
+    pub(super) fn tick_file_access(&mut self) {
+        if host_session::active() {
+            self.sync_file_access(self.file_family());
+        }
+    }
+
+    fn sync_file_access(&mut self, family: Option<Family>) {
+        let Some((family, ticket)) =
+            family.and_then(|f| f.pending_request().map(|ticket| (f, ticket)))
+        else {
+            self.bottom_pane.file_wait = None;
+            return;
+        };
+        self.bottom_pane.file_wait = Some(if ticket.issued_by(family) {
+            FileWait::Here
+        } else {
+            FileWait::Related
+        });
+        if self.composer_is_empty()
+            && self.bottom_pane.no_modal_or_popup_active()
+            && family.awaiting_presentation(ticket)
+            && self.bottom_pane.file_prompt_ready()
+        {
+            self.show_file_access(family, Some(ticket));
+        }
+    }
+
+    fn show_file_access(&mut self, family: Family, ticket: Option<Ticket>) {
         let pointer = FilePointer::default();
         self.bottom_pane.file_pointer = Rc::downgrade(&pointer);
         self.bottom_pane.show_view(Box::new(Editor::new(
             family,
+            ticket,
             pointer,
             self.frame_requester.clone(),
         )));
@@ -169,6 +194,7 @@ enum WorkKind {
 
 struct Editor {
     family: Family,
+    ticket: Option<Ticket>,
     pointer: FilePointer,
     frame: FrameRequester,
     draft: Option<Draft>,
@@ -182,9 +208,15 @@ struct Editor {
 }
 
 impl Editor {
-    fn new(family: Family, pointer: FilePointer, frame: FrameRequester) -> Self {
+    fn new(
+        family: Family,
+        ticket: Option<Ticket>,
+        pointer: FilePointer,
+        frame: FrameRequester,
+    ) -> Self {
         let mut view = Self {
             family,
+            ticket,
             pointer,
             frame,
             draft: None,
@@ -216,7 +248,8 @@ impl Editor {
         self.pending = None;
         self.painted.take();
         match result {
-            Ok(Update::Open(draft)) => self.draft = Some(draft),
+            Ok(Update::Open(draft)) if self.ticket == draft.ticket() => self.draft = Some(draft),
+            Ok(Update::Open(_) | Update::Committed) => self.done = true,
             Ok(Update::Selected(draft, index)) => {
                 self.selected = index;
                 self.draft = Some(draft);
@@ -229,7 +262,6 @@ impl Editor {
                 other => self.page = other,
             },
             Ok(Update::Details(lines)) => self.page = Page::Details { lines, offset: 0 },
-            Ok(Update::Committed) => self.done = true,
             Err(error) => self.error = Some(error.to_string()),
         }
     }
@@ -247,10 +279,17 @@ impl Editor {
         self.error = None;
     }
 
+    fn defer(&mut self) {
+        if let Some(ticket) = self.ticket {
+            self.family.defer(ticket);
+        }
+        self.done = true;
+    }
+
     fn back(&mut self) {
         self.page = match std::mem::replace(&mut self.page, Page::List) {
             Page::List => {
-                self.done = true;
+                self.defer();
                 Page::List
             }
             Page::Browse(location, _) => Page::Path(location),
@@ -579,11 +618,7 @@ impl BottomPaneView for Editor {
             }
             return true;
         }
-        if self
-            .draft
-            .as_ref()
-            .is_some_and(|d| d.requesting() && !d.current())
-        {
+        if self.ticket.is_some() && self.ticket != self.family.pending_request() {
             self.done = true;
         }
         false
@@ -599,7 +634,7 @@ impl BottomPaneView for Editor {
             .as_ref()
             .is_none_or(|work| work.kind == WorkKind::Inspect)
         {
-            self.done = true;
+            self.defer();
         }
         CancellationEvent::Handled
     }

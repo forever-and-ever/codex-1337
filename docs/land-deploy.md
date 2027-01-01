@@ -96,7 +96,10 @@ deploy.py launch CHANNEL worker /home/<land>
 
 The desktop operator can run `deploy.py rollback CHANNEL` to reselect
 the preceding snapshot. Keep both releases and any older one still in
-use. A rollback does not undo changes to stored data.
+use. A rollback does not undo changes to stored data. Before rolling back
+to a release without Land action review, change any `ask` or `guardian`
+defaults to `workspace` in `lands.toml`. Older workers do not recognize
+the saved `:land-review` preset.
 
 Run `python3 -ISB scripts/lands/deploy_trial.py` for an isolated install,
 activation and rollback rehearsal with a recording service manager and

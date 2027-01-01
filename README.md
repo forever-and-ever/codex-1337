@@ -14,7 +14,7 @@ oh and supports Claude lmao
 - [Pinned Markdown notes](docs/fork.md#pinned-notes) and [questionnaires](docs/fork.md#collaboration-prompts) that leave the composer free
 - Python and Bash tools, reusable JavaScript functions and ordered tool batches
 - [Skill-gated tools](docs/fork.md#skill-gated-mcp-tools), compact tool output, [clone-local instructions](docs/agents_md.md#clone-local-instructions) and incremental instruction updates
-- [Lands](docs/lands.md): create isolated Linux accounts with per-land providers, skills, Depot workers and permissions
+- [Lands](docs/lands.md): create isolated Linux accounts with per-land providers, skills, Depot workers and action review
 - [Desktop access](docs/fork.md#desktop-access): share files with a Host chat or [one job](docs/lands.md#daily-use)
 - [Live UI reloads and idle server updates](docs/fork.md#local-tui-releases)
 

@@ -84,12 +84,13 @@ pub(crate) fn default_builtin_permission_profile_name(
 }
 
 pub(crate) fn is_builtin_permission_profile_name(profile_name: &str) -> bool {
-    matches!(
-        profile_name,
-        BUILT_IN_READ_ONLY_PROFILE
-            | BUILT_IN_WORKSPACE_PROFILE
-            | BUILT_IN_DANGER_FULL_ACCESS_PROFILE
-    )
+    super::land_review::profile_id() == Some(profile_name)
+        || matches!(
+            profile_name,
+            BUILT_IN_READ_ONLY_PROFILE
+                | BUILT_IN_WORKSPACE_PROFILE
+                | BUILT_IN_DANGER_FULL_ACCESS_PROFILE
+        )
 }
 
 fn builtin_permission_profile(
@@ -97,6 +98,9 @@ fn builtin_permission_profile(
     workspace_write: Option<&WorkspaceWriteSettings>,
 ) -> Option<PermissionProfile> {
     match profile_name {
+        id if super::land_review::profile_id() == Some(id) => {
+            Some(codex_config::land_access::reviewed_profile())
+        }
         BUILT_IN_READ_ONLY_PROFILE => Some(PermissionProfile::read_only()),
         BUILT_IN_WORKSPACE_PROFILE => Some(match workspace_write {
             Some(WorkspaceWriteSettings {

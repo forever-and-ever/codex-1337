@@ -54,6 +54,13 @@ impl PreparedPermissionRequest {
                     "failed to parse function arguments: {err}"
                 ))
             })?;
+        if crate::config::land_review::owns_files(turn_environment.permission_profile())
+            && args.permissions.file_system.is_some()
+        {
+            return Err(FunctionCallError::RespondToModel(
+                "File access is fixed by the land. Omit file_system.".into(),
+            ));
+        }
         args.permissions =
             normalize_additional_permissions_with_context(args.permissions.into(), &context)
                 .map(RequestPermissionProfile::from)

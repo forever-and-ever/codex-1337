@@ -44,6 +44,13 @@ impl ConfirmedPermissions {
         if self.policy == AskForApproval::OnRequest {
             return match self.reviewer {
                 ApprovalsReviewer::AutoReview => "Approve for me".into(),
+                ApprovalsReviewer::User
+                    if self.active.as_ref().is_some_and(|profile| {
+                        profile.id == codex_config::land_access::REVIEWED
+                    }) =>
+                {
+                    "Ask me".into()
+                }
                 ApprovalsReviewer::User => "Ask for approval".into(),
             };
         }

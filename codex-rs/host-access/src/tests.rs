@@ -50,7 +50,7 @@ async fn only_a_live_family_decision_releases_a_command() -> Result<()> {
                 }])
                 .is_err()
         );
-        assert!(!parent.waiting());
+        assert!(parent.pending_request().is_none());
     }
     let ask = || {
         branch.request(vec![Suggestion {
@@ -165,36 +165,30 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'",
         home.display(),
         home.display()
     );
-    let outcome = branch.execute(check, true).await?;
+    let outcome = branch.execute(check).await?;
     assert_eq!(outcome.exit_code, Some(0), "{outcome:?}");
     assert_eq!(outcome.output, "hello/work\n");
     assert_eq!(fs::read_to_string(tree.join("answer"))?, "ok\n");
     assert_eq!(
         parent
-            .execute(format!("test ! -w '{project}'"), false)
+            .execute(format!("test -w '{project}' && test ! -w '{file}'"))
             .await?
             .exit_code,
         Some(0)
     );
     let saved = branch
-        .run(
-            super::Action::Save(super::Save {
-                path: format!("{project}/answer"),
-                text: "revised\n".into(),
-            }),
-            true,
-        )
+        .run(super::Action::Save(super::Save {
+            path: format!("{project}/answer"),
+            text: "revised\n".into(),
+        }))
         .await?;
     assert_eq!(saved.exit_code, Some(0), "{saved:?}");
     assert_eq!(fs::read_to_string(tree.join("answer"))?, "revised\n");
     let denied = parent
-        .run(
-            super::Action::Save(super::Save {
-                path: file.clone(),
-                text: "blocked".into(),
-            }),
-            true,
-        )
+        .run(super::Action::Save(super::Save {
+            path: file.clone(),
+            text: "blocked".into(),
+        }))
         .await?;
     assert_ne!(denied.exit_code, Some(0));
     assert_eq!(fs::read_to_string(&private)?, "private");
@@ -207,13 +201,10 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'",
     change.toggle(pos);
     change.apply("")?;
     let saved = parent
-        .run(
-            super::Action::Save(super::Save {
-                path: file.clone(),
-                text: "direct".into(),
-            }),
-            true,
-        )
+        .run(super::Action::Save(super::Save {
+            path: file.clone(),
+            text: "direct".into(),
+        }))
         .await?;
     assert_eq!(saved.exit_code, Some(0), "{saved:?}");
     assert_eq!(fs::read_to_string(&private)?, "direct");
@@ -222,7 +213,7 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'",
     assert_eq!(attached(restarted, child).handles()?, branch.handles()?);
     fs::rename(&tree, home.join("old"))?;
     fs::create_dir(&tree)?;
-    assert!(branch.execute("true".into(), true).await.is_err());
+    assert!(branch.execute("true".into()).await.is_err());
     let mut revoke = parent.review()?;
     revoke.remove(1);
     revoke.remove(0);
@@ -230,7 +221,7 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'",
     assert_eq!(branch.handles()?, [] as [super::Handle; 0]);
     assert_eq!(
         branch
-            .execute("test -z \"$(ls -A /files)\"".into(), true)
+            .execute("test -z \"$(ls -A /files)\"".into())
             .await?
             .exit_code,
         Some(0)

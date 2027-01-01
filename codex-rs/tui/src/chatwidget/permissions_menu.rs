@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::permission_discovery::PermissionDiscovery;
-use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
+use codex_config::land_access::REVIEWED;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
 
 pub(super) fn permission_preset_description(preset: &ApprovalPreset) -> &'static str {
@@ -49,6 +49,36 @@ pub(crate) fn cyber_model_approval_reviewer(config: &Config) -> Option<Approvals
         .then_some(reviewer)
 }
 
+impl PermissionDiscovery {
+    pub(super) fn land_review(&self) -> bool {
+        self.profiles.iter().any(|profile| profile.id == REVIEWED)
+    }
+
+    // The picker, inline selection and shortcuts use the same server capability.
+    pub(super) fn presets(&self) -> Vec<ApprovalPreset> {
+        let mut presets = builtin_approval_presets();
+        if self.land_review() {
+            presets.retain(|preset| preset.id != "read-only");
+            for preset in &mut presets {
+                if preset.id == "auto" {
+                    preset.active_permission_profile.id = REVIEWED.to_owned();
+                    preset.permission_profile = codex_config::land_access::reviewed_profile();
+                }
+            }
+        }
+        presets
+    }
+}
+
+pub(super) fn review_label(preset: &ApprovalPreset, reviewer: ApprovalsReviewer) -> &'static str {
+    match (preset.id, reviewer) {
+        ("auto", ApprovalsReviewer::AutoReview) => APPROVE_FOR_ME_LABEL,
+        ("auto", _) if preset.active_permission_profile.id == REVIEWED => "Ask me",
+        ("auto", _) => ASK_FOR_APPROVAL_LABEL,
+        _ => preset.label,
+    }
+}
+
 impl ChatWidget {
     pub(super) fn try_select_permission_profile(
         &mut self,
@@ -69,7 +99,12 @@ impl ChatWidget {
             _ => ApprovalsReviewer::User,
         };
         let profile_id = match profile_id {
+            ":ask-for-approval" | ":approve-for-me" if discovery.land_review() => REVIEWED,
             ":ask-for-approval" | ":approve-for-me" => BUILT_IN_PERMISSION_PROFILE_WORKSPACE,
+            ":read-only" | ":workspace" if discovery.land_review() => {
+                self.add_error_message("Choose a reviewer with /permissions.".into());
+                return false;
+            }
             id => id,
         };
         let Some(profile) = discovery
@@ -82,7 +117,8 @@ impl ChatWidget {
             ));
             return false;
         };
-        let preset = builtin_approval_presets()
+        let preset = discovery
+            .presets()
             .into_iter()
             .find(|preset| preset.active_permission_profile.id == profile_id);
         let approval_policy = requested_approval_policy.or_else(|| {
@@ -111,11 +147,7 @@ impl ChatWidget {
             return false;
         }
         let display_label = preset.as_ref().map_or(profile.id.as_str(), |preset| {
-            match (preset.id, approvals_reviewer) {
-                ("auto", Some(ApprovalsReviewer::AutoReview)) => APPROVE_FOR_ME_LABEL,
-                ("auto", _) => ASK_FOR_APPROVAL_LABEL,
-                _ => preset.label,
-            }
+            review_label(preset, approvals_reviewer.unwrap_or(reviewer))
         });
         let selection = PermissionProfileSelection {
             profile_id: profile_id.to_string(),
@@ -151,59 +183,38 @@ impl ChatWidget {
             .permissions
             .active_permission_profile()
             .map(|profile| profile.id);
-        let presets = builtin_approval_presets();
-        let Some(read_only) = presets.iter().find(|preset| preset.id == "read-only") else {
-            self.add_error_message(
-                "Internal error: missing the 'read-only' approval preset.".to_string(),
-            );
-            return;
-        };
-        let Some(default) = presets.iter().find(|preset| preset.id == "auto") else {
-            self.add_error_message(
-                "Internal error: missing the 'auto' approval preset.".to_string(),
-            );
-            return;
-        };
-        let Some(full_access) = presets.iter().find(|preset| preset.id == "full-access") else {
-            self.add_error_message(
-                "Internal error: missing the 'full-access' approval preset.".to_string(),
-            );
-            return;
-        };
-        let mut items = vec![self.builtin_permission_mode_selection_item(
-            &discovery,
-            default,
-            ":workspace",
-            permission_preset_description(default).to_string(),
-            AskForApproval::from(default.approval),
-            ApprovalsReviewer::User,
-        )];
-        if self.config.features.enabled(Feature::GuardianApproval) {
-            items.push(self.builtin_permission_mode_selection_item(
-                &discovery,
-                default,
-                ":workspace",
-                AUTO_REVIEW_DESCRIPTION.to_string(),
-                AskForApproval::OnRequest,
-                ApprovalsReviewer::AutoReview,
-            ));
+        let land = discovery.land_review();
+        let presets = discovery.presets();
+        let mut items = Vec::new();
+        for preset in presets
+            .iter()
+            .filter(|p| p.id == "auto")
+            .chain(presets.iter().rev().filter(|p| p.id != "auto"))
+        {
+            for reviewer in [ApprovalsReviewer::User, ApprovalsReviewer::AutoReview] {
+                if reviewer == ApprovalsReviewer::AutoReview
+                    && (preset.id != "auto"
+                        || !self.config.features.enabled(Feature::GuardianApproval))
+                {
+                    continue;
+                }
+                let description = match (land, preset.id, reviewer) {
+                    (true, "auto", ApprovalsReviewer::User) => {
+                        "Ask before actions that need review"
+                    }
+                    (true, "auto", _) => "Guardian reviews actions for you",
+                    (true, "full-access", _) => "No routine approvals inside this land",
+                    (_, _, ApprovalsReviewer::AutoReview) => AUTO_REVIEW_DESCRIPTION,
+                    _ => permission_preset_description(preset),
+                };
+                items.push(self.builtin_permission_mode_selection_item(
+                    &discovery,
+                    preset,
+                    description,
+                    reviewer,
+                ));
+            }
         }
-        items.push(self.builtin_permission_mode_selection_item(
-            &discovery,
-            full_access,
-            BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS,
-            permission_preset_description(full_access).to_string(),
-            AskForApproval::from(full_access.approval),
-            ApprovalsReviewer::User,
-        ));
-        items.push(self.builtin_permission_mode_selection_item(
-            &discovery,
-            read_only,
-            ":read-only",
-            permission_preset_description(read_only).to_string(),
-            AskForApproval::from(read_only.approval),
-            ApprovalsReviewer::User,
-        ));
         items.extend(
             discovery
                 .profiles
@@ -245,7 +256,14 @@ impl ChatWidget {
         self.bottom_pane.show_selection_view(SelectionViewParams {
             view_id: Some(super::permission_discovery::VIEW_ID),
             items,
-            title: Some("Update Model Permissions".to_string()),
+            title: Some(
+                if land {
+                    "Action review"
+                } else {
+                    "Update Model Permissions"
+                }
+                .to_string(),
+            ),
             subtitle: discovery
                 .profiles
                 .is_empty()
@@ -258,16 +276,12 @@ impl ChatWidget {
         &self,
         discovery: &PermissionDiscovery,
         preset: &ApprovalPreset,
-        id: &str,
-        description: String,
-        approval_policy: AskForApproval,
+        description: &str,
         approvals_reviewer: ApprovalsReviewer,
     ) -> SelectionItem {
-        let label = match (preset.id, approvals_reviewer) {
-            ("auto", ApprovalsReviewer::AutoReview) => APPROVE_FOR_ME_LABEL,
-            ("auto", ApprovalsReviewer::User) => ASK_FOR_APPROVAL_LABEL,
-            _ => preset.label,
-        };
+        let label = review_label(preset, approvals_reviewer);
+        let id = preset.active_permission_profile.id.as_str();
+        let approval_policy = AskForApproval::from(preset.approval);
         let active_profile_id = self
             .config
             .permissions
@@ -285,7 +299,7 @@ impl ChatWidget {
         };
         SelectionItem {
             name: label.to_string(),
-            description: Some(description),
+            description: Some(description.to_string()),
             is_current: active_profile_id.as_deref().map_or_else(
                 || {
                     Self::preset_matches_current(

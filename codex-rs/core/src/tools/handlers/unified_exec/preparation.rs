@@ -221,6 +221,16 @@ impl<'a> ParsedExecCommand<'a> {
                 "TTY execution is disabled by config; omit `tty` or set it to false.".to_string(),
             ));
         }
+        if crate::config::land_review::owns_files(turn_environment.permission_profile())
+            && args
+                .additional_permissions
+                .as_ref()
+                .is_some_and(|additional| additional.file_system.is_some())
+        {
+            return Err(FunctionCallError::RespondToModel(
+                "File access is fixed by the land. Omit file_system.".into(),
+            ));
+        }
         let sandbox_permissions =
             resolve_sandbox_permissions(args.sandbox_permissions, args.justification.as_deref())?;
         Ok(Self {

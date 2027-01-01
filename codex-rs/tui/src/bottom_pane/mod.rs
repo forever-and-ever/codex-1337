@@ -148,6 +148,7 @@ mod bottom_pane_view;
 mod composer_gap;
 mod effort_ignition;
 mod prompt_gate;
+pub(crate) use prompt_gate::FileWait;
 pub(crate) use prompt_gate::PromptGate;
 mod view_stack;
 pub(crate) use view_stack::CenteredView;
@@ -324,6 +325,7 @@ pub(crate) struct BottomPane {
     /// Stack of views displayed instead of the composer (e.g. popups/modals).
     view_stack: Vec<Box<dyn BottomPaneView>>,
     pub(crate) file_pointer: std::rc::Weak<std::cell::Cell<Option<crossterm::event::MouseEvent>>>,
+    pub(crate) file_wait: Option<FileWait>,
     prompt_gate: PromptGate,
     pub(crate) key_chord_reset_requested: bool,
     pub(crate) key_chord_pending: bool,
@@ -439,6 +441,7 @@ impl BottomPane {
             composer,
             view_stack: Vec::new(),
             file_pointer: std::rc::Weak::new(),
+            file_wait: None,
             prompt_gate: PromptGate::default(),
             key_chord_reset_requested: false,
             key_chord_pending: false,
@@ -1998,7 +2001,8 @@ impl BottomPane {
     }
 
     pub(crate) fn terminal_title_requires_action(&self) -> bool {
-        self.has_pending_questions()
+        self.file_wait.is_some()
+            || self.has_pending_questions()
             || self
                 .active_view()
                 .is_some_and(bottom_pane_view::BottomPaneView::terminal_title_requires_action)
@@ -2007,6 +2011,9 @@ impl BottomPane {
     /// Include requests behind a picker or delayed while the user is typing.
     /// Async questions only block once the agent is no longer running.
     pub(crate) fn program_status_blocked_kind(&self) -> Option<ProgramStatusKind> {
+        if matches!(self.file_wait, Some(FileWait::Here)) {
+            return Some(ProgramStatusKind::Permission);
+        }
         self.view_stack
             .iter()
             .rev()
@@ -2678,7 +2685,9 @@ impl BottomPane {
                 || self.pending_input_preview.pending_steer.is_some()
                 || !self.pending_input_preview.rejected_steers.is_empty();
             let has_inline_previews = has_pending_thread_approvals || has_pending_input;
-            if let Some(status) = self.status_widget() {
+            if let Some(wait) = self.file_wait {
+                flex.push(/*flex*/ 0, activity_inset::inset(wait.line()));
+            } else if let Some(status) = self.status_widget() {
                 flex.push(
                     /*flex*/ 0,
                     activity_inset::inset(status.with_timer(&self.status_timer)),

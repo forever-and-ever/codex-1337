@@ -883,6 +883,16 @@ fn render_decision_for_unmatched_command_for_platform(
         };
     }
 
+    // A reviewed land has no inner filesystem boundary. An explicit
+    // escalation can still release a command from its network sandbox.
+    if crate::config::land_review::owns_files(permission_profile)
+        && !permission_profile.network_sandbox_policy().is_enabled()
+        && sandbox_permissions.requests_sandbox_override()
+        && approval_policy != AskForApproval::Never
+    {
+        return Decision::Prompt;
+    }
+
     match approval_policy {
         AskForApproval::Never => {
             // We allow the command to run, relying on the sandbox for

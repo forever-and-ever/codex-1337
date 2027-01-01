@@ -32,6 +32,7 @@ pub use operator::Draft;
 pub use operator::Request;
 pub use operator::Row;
 pub use operator::Suggestion;
+pub use operator::Ticket;
 pub use operator::desktop_path;
 pub use operator::subscribe;
 use serde::Deserialize;

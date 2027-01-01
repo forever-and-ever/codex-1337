@@ -143,6 +143,8 @@ fn row(name: impl Into<String>) -> SelectionItem {
 
 fn preset(tools: Tools) -> &'static str {
     match tools {
+        Tools::Ask => "Ask me",
+        Tools::Guardian => "Approve for me",
         Tools::FullAccess => "Full Access",
         Tools::Workspace => "Workspace",
         Tools::ReadOnly => "Read Only",
@@ -536,12 +538,12 @@ impl<'a> Lands<'a> {
                 },
                 OPTION,
             ) => {
-                choice.tools = match choice.tools {
-                    Tools::ReadOnly => Tools::Workspace,
-                    Tools::Workspace if original.ceiling.tools == Tools::FullAccess => {
-                        Tools::FullAccess
-                    }
-                    Tools::Workspace | Tools::FullAccess => Tools::ReadOnly,
+                choice.tools = match (original.ceiling.tools, choice.tools) {
+                    (Tools::FullAccess, Tools::FullAccess) => Tools::Ask,
+                    (Tools::FullAccess, Tools::Ask) => Tools::Guardian,
+                    (Tools::FullAccess, _) => Tools::FullAccess,
+                    (Tools::Workspace, Tools::ReadOnly) => Tools::Workspace,
+                    _ => Tools::ReadOnly,
                 };
                 selected
             }

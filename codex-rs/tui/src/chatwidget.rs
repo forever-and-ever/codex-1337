@@ -1153,6 +1153,7 @@ impl ChatWidget {
         self.schedule_hook_timer_if_needed();
         self.tick_rate_limit_recovery_prompt(Instant::now());
         self.bottom_pane.pre_draw_tick();
+        self.tick_file_access();
         self.flush_realtime_transcript_history();
         if self.frame_requester.mode() == crate::tui::PresentationMode::Normal {
             self.refresh_realtime_microphone_level();

@@ -61,6 +61,11 @@ impl PermissionDescription {
         exec_permission_approvals_enabled: bool,
         request_permissions_tool_enabled: bool,
     ) -> Self {
+        let approval_context = if crate::config::land_review::owns_files(permission_profile) {
+            approval_context.for_land()
+        } else {
+            approval_context
+        };
         let instructions = PermissionsInstructions::from_permission_profile(
             permission_profile,
             approval_policy,

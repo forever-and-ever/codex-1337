@@ -203,7 +203,8 @@ pub(crate) fn has_yolo_permissions(
     approval_policy: AskForApproval,
     permission_profile: &PermissionProfile,
 ) -> bool {
-    approval_policy == AskForApproval::Never
+    !codex_install_context::host_session::active()
+        && approval_policy == AskForApproval::Never
         && matches!(
             permission_profile,
             PermissionProfile::Disabled

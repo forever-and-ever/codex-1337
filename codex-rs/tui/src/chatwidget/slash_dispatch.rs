@@ -706,7 +706,7 @@ impl ChatWidget {
             SlashCommand::Lands => self.open_lands(source),
             SlashCommand::Access => {
                 if source == SlashCommandDispatchSource::Live {
-                    self.open_access(false);
+                    self.open_access();
                 }
             }
             SlashCommand::Config => {

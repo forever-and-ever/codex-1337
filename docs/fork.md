@@ -689,12 +689,13 @@ codex --host resume example
 Approve the graphical password prompt. Over SSH, enable X11 forwarding.
 **HOST 0 paths** means no desktop files are shared. The password opens
 the controller, not your home. The start directory is a picker hint.
-Even Full Access stays inside the file view.
+Use `/access` to share files.
 
 **New Files Request** lists the desktop paths the agent wants. If it
 doesn't know the location, it asks in chat. **A** approves the edited
-list; **D** denies it. **F** adds a note to either answer. **Esc** leaves
-the request pending; reopen it with `/access`.
+list; **D** denies it. **F** adds a note to either answer. If you're typing
+or another menu is open, the request waits until the prompt is free.
+**Esc** leaves a reminder by the prompt; use `/access` to reopen it.
 
 - **Enter** replaces a path. Type or paste it, or press **Tab** to browse.
   Choose the real location, not a symlink.
@@ -725,7 +726,7 @@ The active Host profile stays outside its own view. Fixed desktop
   a table stay on disk but cannot resume.
 - A folder covers future files, not nested mounts. Share a mounted folder
   separately. If a file is replaced or its mount changes, select it again.
-  To authorize changes, both the grant and chat permissions must allow writes.
+  The table controls reads and writes. Host doesn't consult Guardian.
 - Removing access stops new actions. Stop running commands in the window
   where they started. Revocation cannot erase text or copies already made.
 - Actions run in private family scratch at `/work`, with Bash, Python 3

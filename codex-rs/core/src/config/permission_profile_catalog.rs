@@ -63,6 +63,7 @@ pub(super) fn permission_profile_catalog_from_permissions(
         BUILT_IN_DANGER_FULL_ACCESS_PROFILE,
     ]
     .into_iter()
+    .chain(super::land_review::profile_id())
     .map(|id| (id, None))
     .chain(
         permissions

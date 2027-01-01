@@ -188,6 +188,7 @@ use toml_edit::DocumentMut;
 mod auth_keyring;
 pub mod edit;
 mod guardian_policy;
+pub mod land_review;
 mod managed_features;
 mod metrics;
 mod models_cache;
@@ -3876,6 +3877,13 @@ impl Config {
             sandbox_mode,
         );
         let requirements_toml = config_layer_stack.requirements_toml();
+        let mut persisted_permission_profile_id = persisted_permission_profile_id;
+        let mut persisted_permission_profile = persisted_permission_profile;
+        land_review::restore(
+            &config_layer_stack,
+            &mut persisted_permission_profile_id,
+            &mut persisted_permission_profile,
+        );
         let restore_persisted_profile = sandbox_mode.is_none()
             && permission_profile.is_none()
             && default_permissions_override.is_none()

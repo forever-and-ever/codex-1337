@@ -1,6 +1,7 @@
 //! The controller writes only choices. A separate, read-only directory enrolls
 //! each editable installation and limits the settings it can accept.
 use codex_app_server_client::AppServerRequestHandle;
+use codex_app_server_protocol::ApprovalsReviewer;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ThreadStartParams;
 use codex_config::land_access::Access;
@@ -207,6 +208,10 @@ fn apply_preset(params: &mut ThreadStartParams, tools: Tools) {
             BUILT_IN_PERMISSION_PROFILE_WORKSPACE,
             AskForApproval::OnRequest,
         ),
+        Tools::Ask | Tools::Guardian => (
+            codex_config::land_access::REVIEWED,
+            AskForApproval::OnRequest,
+        ),
         Tools::FullAccess => (
             BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS,
             AskForApproval::Never,
@@ -215,4 +220,8 @@ fn apply_preset(params: &mut ThreadStartParams, tools: Tools) {
     params.permissions = Some(profile.to_owned());
     params.sandbox = None;
     params.approval_policy = Some(approval);
+    params.approvals_reviewer = Some(match tools {
+        Tools::Guardian => ApprovalsReviewer::AutoReview,
+        _ => ApprovalsReviewer::User,
+    });
 }

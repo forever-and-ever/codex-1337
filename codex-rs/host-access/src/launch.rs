@@ -225,7 +225,7 @@ pub(super) fn validate_batch(
     selected: impl Fn(&str) -> bool,
 ) -> Result<()> {
     let stage = TempDir::new_in(&family.desk.root)?;
-    let plan = prepare(family, table, &stage, true)?;
+    let plan = prepare(family, table, &stage)?;
     for entry in &plan.entries {
         ensure!(
             !selected(entry.key) || entry.binding == table.grants[entry.key].binding,
@@ -311,12 +311,7 @@ pub(super) fn current_cuts(family: Family, binding: &Binding) -> Result<Vec<Path
     Ok(exclusions(binding, &live))
 }
 
-fn prepare<'a>(
-    family: Family,
-    table: &'a Table,
-    stage: &'a TempDir,
-    write: bool,
-) -> Result<Plan<'a>> {
+fn prepare<'a>(family: Family, table: &'a Table, stage: &'a TempDir) -> Result<Plan<'a>> {
     let root = &family.desk.root;
     let scope = if family.desk.batch.is_some() {
         Scope::batch(root)?
@@ -327,19 +322,19 @@ fn prepare<'a>(
     let mut entries = Vec::new();
     for ((key, grant), binding) in table.grants.iter().zip(live) {
         let saved = &grant.binding;
-        ensure!(
-            binding.identity == saved.identity
-                && binding.tree == saved.tree
-                && !(grant.write && binding.read_only),
-            "A Host root changed. Reopen /access."
-        );
+        let write = law::writable(
+            grant.write,
+            binding.identity == saved.identity && binding.tree == saved.tree,
+            binding.read_only,
+        )
+        .context("A Host root changed. Reopen /access.")?;
         let cuts = exclusions(saved, &binding);
         entries.push(Entry {
             key,
             target: crate::destination(key),
             binding,
             cuts,
-            write: law::writable(grant.write, write),
+            write,
         });
     }
     let scratch = root.join("scratch").join(family.id.to_string());
@@ -388,8 +383,8 @@ pub enum Action {
 
 impl Family {
     #[cfg(test)]
-    pub(super) async fn execute(self, command: String, write: bool) -> Result<Outcome> {
-        self.run(Action::Exec(Shell { command }), write).await
+    pub(super) async fn execute(self, command: String) -> Result<Outcome> {
+        self.run(Action::Exec(Shell { command })).await
     }
 
     fn jobs(
@@ -417,7 +412,7 @@ impl Family {
     }
 
     /// The controller has no input stream to a previously released job.
-    pub async fn run(self, action: Action, write: bool) -> Result<Outcome> {
+    pub async fn run(self, action: Action) -> Result<Outcome> {
         let mut stop = {
             let mut jobs = self.jobs();
             jobs.retain(|_, tx| tx.receiver_count() != 0);
@@ -428,18 +423,18 @@ impl Family {
         tokio::select! {
             biased;
             _ = stop.recv() => anyhow::bail!("Stopped by operator"),
-            outcome = self.dispatch(action,write) => outcome,
+            outcome = self.dispatch(action) => outcome,
         }
     }
 
-    async fn dispatch(self, action: Action, write: bool) -> Result<Outcome> {
+    async fn dispatch(self, action: Action) -> Result<Outcome> {
         let body = serde_json::to_vec(&action)?;
         ensure!(body.len() <= 96 * 1024, "Action exceeds 96 KiB");
         let table = self.with_table(|_, table| table.clone())?;
         let stage = TempDir::new_in(&self.desk.root)?;
         let (stage, table, mut packet, bindings, scope) =
             tokio::task::spawn_blocking(move || -> Result<_> {
-                let plan = prepare(self, &table, &stage, write)?;
+                let plan = prepare(self, &table, &stage)?;
                 let packet = serde_json::to_vec(&plan)?;
                 let bindings = plan
                     .entries

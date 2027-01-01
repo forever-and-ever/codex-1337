@@ -451,6 +451,44 @@ cc -o app/demo app/main.c library/lib.c
     api.client.close()
 
 
+def check_review() -> None:
+    api = Session()
+    try:
+        for legacy, reviewer in ((":read-only", "user"), (":workspace", "auto_review")):
+            start = api.ask(
+                "thread/start",
+                cwd="/land/work",
+                permissions=legacy,
+                approvalPolicy="on-request",
+                approvalsReviewer=reviewer,
+            )
+            thread = cast(Json, start["thread"])["id"]
+            api.ask(
+                "turn/start",
+                threadId=thread,
+                input=[{"type": "text", "text": "migration-fixture"}],
+            )
+            while True:
+                message = json.loads(api.client.recv(timeout=30))
+                if (
+                    message.get("method") == "turn/completed"
+                    and message["params"]["threadId"] == thread
+                ):
+                    break
+            api.ask("thread/unload", threadId=thread)
+            resumed = api.ask("thread/resume", threadId=thread)
+            active = cast(Json, resumed["activePermissionProfile"])
+            require(active["id"] == ":land-review", f"{legacy} restored as {active}")
+            require(resumed["approvalsReviewer"] == reviewer, "changed reviewer")
+            require(
+                resumed["approvalPolicy"] == "on-request", "changed approval policy"
+            )
+            api.ask("thread/unload", threadId=thread)
+    finally:
+        api.client.close()
+    print("cold resume migrated both legacy profiles and kept reviewers", flush=True)
+
+
 def depot() -> None:
     binary = ROOT / "tools/vauban"
     with binary.open("rb") as stream:
@@ -579,7 +617,14 @@ def refuse(*args: str) -> None:
 
 
 def admission() -> None:
+    names = subprocess.check_output(
+        [FIRST / "libexec/enter", "controller", "list-lands"],
+        stdin=subprocess.DEVNULL,
+        timeout=5,
+    )
+    require(names == b"dev\nother\n", "expected --land names in roster order")
     for args in [
+        ("--land", "dev", "list-lands"),
         ("--host",),
         ("--no-daemon",),
         ("exec",),
@@ -635,6 +680,15 @@ def ui(stack: ExitStack) -> None:
         "TUI → model → Code Mode → two-project build and Depot → model passed",
         flush=True,
     )
+    term.send("/permissions")
+    term.wait("/permissions")
+    term.send("\r")
+    term.wait("Action review")
+    term.wait("Ask me")
+    term.wait("Approve for me")
+    term.wait("Full Access")
+    term.send("\x1b[H\r")
+    term.wait("selection requested: Ask me")
     term.submit("hold-fixture")
     wait_for(STORE / "requests", "hold-fixture")
     term.send("unsent-canary")
@@ -876,7 +930,10 @@ def inner(interactive: bool) -> None:
             config,
             config.read_text()
             .replace('"never"', '"on-request"')
-            .replace('"danger-full-access"', '"workspace-write"'),
+            .replace(
+                'sandbox_mode = "danger-full-access"',
+                'default_permissions = ":land-review"',
+            ),
         )
         server = launch_worker(stack, STORE, GATE)
         peer = launch_worker(stack, ROOT / "other", local_gate)
@@ -901,6 +958,7 @@ def inner(interactive: bool) -> None:
             browser(visit)
         with ExitStack() as visit:
             replace_installation(visit)
+        check_review()
         require(
             server.poll() is None and peer.poll() is None and ssh.poll() is None,
             "services exited",

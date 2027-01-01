@@ -117,8 +117,22 @@ skills = []
     assert_eq!(params.permissions.as_deref(), Some(":danger-full-access"));
     params.ambient_permissions = true;
     store.apply(id, &mut params)?;
-    assert_eq!(params.permissions.as_deref(), Some(":read-only"));
+    assert_eq!(params.permissions.as_deref(), Some(":land-review"));
     assert_eq!(params.approval_policy, Some(AskForApproval::OnRequest));
+    assert_eq!(
+        params.approvals_reviewer,
+        Some(codex_app_server_protocol::ApprovalsReviewer::User)
+    );
+    let mut auto = saved.choice.clone();
+    auto.tools = Tools::Guardian;
+    store.save(&saved, &auto)?;
+    store.apply(id, &mut params)?;
+    assert_eq!(params.permissions.as_deref(), Some(":land-review"));
+    assert_eq!(
+        params.approvals_reviewer,
+        Some(codex_app_server_protocol::ApprovalsReviewer::AutoReview)
+    );
+    store.save(&read()?, &saved.choice)?;
 
     for name in ["jira_at_home", "mail"] {
         fs::create_dir_all(store.ceilings.join("depot").join(name))?;

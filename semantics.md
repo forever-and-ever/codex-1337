@@ -63,7 +63,7 @@ by p. In particular / maps to /files. Insert only the ancestors needed to
 reach selected objects; never import their siblings. The projection is
 injective and preserves ancestry. No path category narrows interactive
 authority: ordinary files and trees are bounded by the operator's Unix
-rights, the grant and the turn. Live kernel interfaces are not ordinary
+rights and the grant. Live kernel interfaces are not ordinary
 files. The active controller profile is outside its own projection, even
 through an ancestor. Report exclusions to the operator. This is not an
 unconfined shell. Fixed batch grants keep their named handles and policy.
@@ -92,9 +92,22 @@ Changing the mount layout alone never authorizes a new mounted source.
 Suspend an ambiguous or replaced binding. These are route guarantees,
 not a claim that the same bytes have no other name.
 
+The family table alone determines the interactive Host file view. Project
+each grant's write bit unchanged into both listings and execution. A changed
+object or a read-only mount under a writable grant invalidates the view;
+never silently downgrade. Ordinary chat presets, including old Read Only
+selections, have no say. Do not send Host context to Guardian. Reject an
+incompatible mandatory policy instead of executing outside it. Fixed jobs
+retain their own immutable table.
+
+A pending request belongs to the family, not to a popup. A missed notice or
+busy editor cannot hide the outstanding decision. Present it when input is
+free; explicit deferral leaves a visible way back without taking focus again.
+Do not attribute a relative's wait to the foreground thread. A new request
+does not inherit the previous one's presentation or answer.
+
 Every new model-directed operation requires the current family revision
-and a verified private view of that layout. Its rights are at most those
-granted and permitted by the turn. Preserve runtime and scratch as
+and a verified private view of that layout. Preserve runtime and scratch as
 explicit exceptions. No cwd, home, project instructions, hooks, plugin,
 user environment, session storage or implicit file tool comes with the
 password, a broader sandbox preset or a model request. Only explicit user
@@ -242,9 +255,14 @@ recalling completed disclosures, killing in-flight calls or erasing data.
 New lands start with the operator's explicit default subset.
 
 For a new chat with no explicit choice, use the land's tool preset,
-initially Full Access, limited by the operator and execution policy. Full
-Access ends at the land boundary. Changing the default does not change
-an existing chat, a selected preset or any shared preference.
+initially Full Access, limited by the operator and execution policy.
+Ordinary Land presets share one filesystem: the land's own. Ask me and
+Approve for me keep network restrictions and route reviewable actions to
+the human and automatic reviewer respectively. Full Access selects ordinary
+land networking without routine approval. None of these choices authorizes
+a desktop operation, supplies a file grant or weakens a mandatory rule.
+Changing the default does not change an existing chat, a selected preset
+or any shared preference.
 
 Creating a land is an operator action, not an access edit. A live
 controller may propose a name, providers, Depot workers and developer Git
@@ -414,6 +432,11 @@ the running model with its selected environments. Keep owner-supplied
 environment policies. A step captures its policy, reviewer and inherited
 permissions together. Its tool calls, pending decisions and background
 work retain that authority; an edit never answers or repeats a request.
+
+On cold resume, migrate ordinary Land Workspace and Read Only presets to
+land-wide files with restricted networking, retaining reviewer and approval
+policy. Never reinterpret custom profiles, managed restrictions, inherited
+tool limits or an already running step as an ordinary preset.
 
 Selection survives checkpoints, unload and resume. An older checkpoint with unknown origin
 keeps its saved policy. An in-chat edit can replace a selection. All of

@@ -101,8 +101,22 @@ fn message(note: &str) -> Option<String> {
     (!note.is_empty()).then(|| note.to_owned())
 }
 
-pub(super) struct Pending {
+/// Identity of the call, independent of the reviewing thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ticket {
     id: Uuid,
+    thread: Uuid,
+}
+
+impl Ticket {
+    pub fn issued_by(self, family: Family) -> bool {
+        self.thread == family.thread
+    }
+}
+
+pub(super) struct Pending {
+    ticket: Ticket,
+    deferred: bool,
     rows: Vec<Suggestion>,
     sender: oneshot::Sender<Decision>,
 }
@@ -131,7 +145,7 @@ impl Drop for Request {
         let mut pending = self.family.desk.pending();
         if pending
             .get(&self.family.id)
-            .is_some_and(|p| p.id == self.id)
+            .is_some_and(|p| p.ticket.id == self.id)
         {
             pending.remove(&self.family.id);
             let _ = NOTICES.send(());
@@ -142,7 +156,7 @@ impl Drop for Request {
 #[derive(Clone)]
 pub struct Draft {
     family: Family,
-    request: Option<Uuid>,
+    request: Option<Ticket>,
     initial: Table,
     rows: Vec<Row>,
     removed: Vec<(usize, Row)>,
@@ -288,7 +302,19 @@ impl Family {
             "Your family has a file request pending."
         );
         let id = Uuid::new_v4();
-        pending.insert(self.id, Pending { id, rows, sender });
+        let ticket = Ticket {
+            id,
+            thread: self.thread,
+        };
+        pending.insert(
+            self.id,
+            Pending {
+                ticket,
+                deferred: false,
+                rows,
+                sender,
+            },
+        );
         let _ = NOTICES.send(());
         Ok(Request {
             family: self,
@@ -297,8 +323,25 @@ impl Family {
         })
     }
 
-    pub fn waiting(self) -> bool {
-        self.desk.pending().contains_key(&self.id)
+    pub fn pending_request(self) -> Option<Ticket> {
+        self.desk.pending().get(&self.id).map(|p| p.ticket)
+    }
+
+    /// Later applies to just this call, including when another family member
+    /// opens the same table. A successor starts with a fresh notice.
+    pub fn defer(self, ticket: Ticket) {
+        if let Some(pending) = self.desk.pending().get_mut(&self.id)
+            && pending.ticket == ticket
+        {
+            pending.deferred = true;
+        }
+    }
+
+    pub fn awaiting_presentation(self, ticket: Ticket) -> bool {
+        self.desk
+            .pending()
+            .get(&self.id)
+            .is_some_and(|pending| pending.ticket == ticket && !pending.deferred)
     }
 
     pub fn review(self) -> Result<Draft> {
@@ -314,8 +357,8 @@ impl Family {
             .desk
             .pending()
             .get(&self.id)
-            .map(|p| (p.id, p.rows.clone()));
-        let (request, rows) = if let Some((id, suggestions)) = pending {
+            .map(|p| (p.ticket, p.rows.clone()));
+        let (request, rows) = if let Some((ticket, suggestions)) = pending {
             let paths: Vec<_> = suggestions.iter().map(|s| desktop_path(&s.path)).collect();
             let lookup: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
             let targets = launch::lookup(&self.desk.root, &lookup)?;
@@ -329,7 +372,7 @@ impl Family {
                     source: Source::Request(suggestion),
                 })
                 .collect();
-            (Some(id), rows)
+            (Some(ticket), rows)
         } else {
             let rows = initial
                 .grants
@@ -371,14 +414,12 @@ impl Draft {
         self.request.is_some()
     }
 
-    pub fn current(&self) -> bool {
+    pub fn ticket(&self) -> Option<Ticket> {
         self.request
-            == self
-                .family
-                .desk
-                .pending()
-                .get(&self.family.id)
-                .map(|p| p.id)
+    }
+
+    pub fn current(&self) -> bool {
+        self.request == self.family.pending_request()
     }
 
     pub fn rows(&self) -> &[Row] {
@@ -563,8 +604,8 @@ impl Draft {
             doc.ledger.members[&self.family.thread].as_u128(),
             self.initial.revision,
             current.revision,
-            self.request.as_ref().map(Uuid::as_u128),
-            pending.get(&self.family.id).map(|p| p.id.as_u128()),
+            self.request.map(|ticket| ticket.id.as_u128()),
+            pending.get(&self.family.id).map(|p| p.ticket.id.as_u128()),
             self.rows.len(),
         )
         .context("File access changed. Reopen /access.")?;
@@ -592,7 +633,8 @@ impl Draft {
     pub fn decline(&self, note: &str) -> Result<()> {
         let mut pending = self.family.desk.pending();
         ensure!(
-            self.request.is_some() && self.request == pending.get(&self.family.id).map(|p| p.id),
+            self.request.is_some()
+                && self.request == pending.get(&self.family.id).map(|p| p.ticket),
             "The request changed. Reopen /access."
         );
         if let Some(p) = pending.remove(&self.family.id) {

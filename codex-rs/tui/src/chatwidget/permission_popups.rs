@@ -17,7 +17,11 @@ impl ChatWidget {
 
     /// Open a popup to choose the permissions mode.
     pub(crate) fn open_permissions_popup(&mut self) {
-        if self.thread_id.is_some()
+        if codex_install_context::host_session::active() {
+            return;
+        }
+        if crate::controller::active()
+            || self.thread_id.is_some()
             || self.config.explicit_permission_profile_mode
             || self.permission_discovery.is_some()
             || self
@@ -440,7 +444,16 @@ impl ChatWidget {
             })
         });
         let title_line = Line::from("Enable full access?").bold();
-        let info_lines = if is_cyber_model {
+        let info_lines = if self
+            .permission_discovery
+            .as_ref()
+            .is_some_and(|discovery| discovery.land_review())
+            && !is_cyber_model
+        {
+            vec![Line::from(
+                "Run commands and use the network without routine approvals inside this land.",
+            )]
+        } else if is_cyber_model {
             let recommendation = if auto_review_available(&self.config) {
                 "We strongly recommend selecting \"Approve for me\" instead, and customizing the reviewer policy for your use case."
             } else {

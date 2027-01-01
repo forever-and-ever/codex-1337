@@ -2978,7 +2978,7 @@ impl App {
                 self.start_farm(tui, app_server, thread_id, mode, submission).await;
             }
             AppEvent::Pins(event) => self.handle_pin_event(tui, app_server, event)?,
-            AppEvent::HostAccessRequested => self.chat_widget.open_access(true),
+            AppEvent::HostAccessRequested => self.chat_widget.request_redraw(),
             AppEvent::PlanReview(review) => self.handle_plan_review(tui, app_server, review).await?,
             AppEvent::OpenJira => self.open_jira(tui, app_server),
             AppEvent::JiraFinished { token, result } => self.finish_jira(tui, app_server, token, result).await,

@@ -1,5 +1,8 @@
 //! Desktop choices and the independently installed upper bound. Neither is a login.
 use codex_http_client::disclosure::Scope;
+use codex_protocol::models::ManagedFileSystemPermissions;
+use codex_protocol::models::PermissionProfile;
+use codex_protocol::permissions::NetworkSandboxPolicy;
 use serde::Deserialize;
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -10,9 +13,32 @@ use std::path::Path;
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tools {
+    // These two values can still be installed as lower operator ceilings.
     ReadOnly,
     Workspace,
+    Ask,
+    Guardian,
     FullAccess,
+}
+
+pub const REVIEWED: &str = ":land-review";
+
+/// The land supplies the filesystem; ordinary command and network review
+/// remain managed. Never project this through the legacy sandbox enum.
+pub fn reviewed_profile() -> PermissionProfile {
+    PermissionProfile::Managed {
+        file_system: ManagedFileSystemPermissions::Unrestricted,
+        network: NetworkSandboxPolicy::Restricted,
+    }
+}
+
+impl Tools {
+    fn within(self, ceiling: Self) -> Self {
+        match (ceiling, self) {
+            (Self::FullAccess, Self::ReadOnly | Self::Workspace) => Self::Ask,
+            _ => self.min(ceiling),
+        }
+    }
 }
 
 /// A public Depot namespace, never a release path or a command.
@@ -106,6 +132,11 @@ impl Installed {
             return Err(io::Error::other("Invalid installed land limits"));
         }
         let mut installed: Self = serde_json::from_slice(&fs::read(path)?)?;
+        if matches!(installed.access.tools, Tools::Ask | Tools::Guardian) {
+            return Err(io::Error::other(
+                "Expected an installed tool limit, not a reviewer",
+            ));
+        }
         if installed.access.id != id || installed.label.eq_ignore_ascii_case("host") {
             return Err(io::Error::other("Check the installed land identity"));
         }
@@ -220,7 +251,7 @@ impl LandAccess {
         Access {
             id: self.choice.id.clone(),
             providers: self.admitted(),
-            tools: self.choice.tools.min(self.ceiling.tools),
+            tools: self.choice.tools.within(self.ceiling.tools),
             depot: &self.choice.depot & &self.ceiling.depot,
             skills: &self.choice.skills & &self.ceiling.skills,
         }

@@ -18,16 +18,20 @@ use serde_json::json;
 
 use super::ChatWidget;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
+use crate::chatwidget::tests::render_bottom_popup;
 use crate::render::renderable::Renderable;
+use crate::terminal_program_status::ProgramStatusKind;
 
 struct Screen {
     chat: ChatWidget,
+    family: Family,
     area: Rect,
 }
 
 impl Screen {
     fn render(&mut self) -> String {
         self.chat.bottom_pane.pre_draw_tick();
+        self.chat.sync_file_access(Some(self.family));
         let Some(dialog) = self.chat.bottom_pane.centered_dialog() else {
             return String::new();
         };
@@ -93,8 +97,8 @@ impl Screen {
     }
 
     async fn open(&mut self, family: Family) -> String {
-        self.chat.show_file_access(family);
-        self.wait(if family.waiting() {
+        self.chat.show_file_access(family, family.pending_request());
+        self.wait(if family.pending_request().is_some() {
             "New Files Request"
         } else {
             "File Access"
@@ -135,12 +139,28 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     let (chat, _tx, _rx, _commands) = make_chatwidget_manual_with_sender().await;
     let mut ui = Screen {
         chat,
+        family,
         area: Rect::new(0, 0, 98, 26),
     };
 
     let absent = dir.path().join("absent.txt");
     let pending = family.request(vec![row(&absent, true), row(&docs, true)])?;
-    let guesses = ui.open(family).await;
+    // A notice during typing used to be lost permanently. No second
+    // broadcast is needed when the composer becomes available.
+    ui.chat.bottom_pane.insert_str("draft");
+    assert_eq!(ui.render(), "");
+    assert_eq!(ui.chat.bottom_pane.composer_text(), "draft");
+    assert_eq!(
+        ui.chat.bottom_pane.program_status_blocked_kind(),
+        Some(ProgramStatusKind::Permission)
+    );
+    let waiting = render_bottom_popup(&ui.chat, 98);
+    assert!(
+        waiting.contains("Waiting for file access · /access"),
+        "{waiting}"
+    );
+    ui.chat.bottom_pane.clear_composer_for_ctrl_c();
+    let guesses = ui.wait("New Files Request").await;
     assert!(guesses.contains("Approve 1 + send 1 error"), "{guesses}");
     ui.click("Approve 1");
     ui.wait("").await;
@@ -153,8 +173,13 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
         })
     );
 
+    // A new request can be queued before a cancelled modal is popped.
+    let cancelled = family.request(vec![row(&docs, false)])?;
+    ui.wait("New Files Request").await;
+    drop(cancelled);
     let pending = family.request(vec![row(&src, false)])?;
-    ui.open(family).await;
+    let second = ui.wait("host-access/").await;
+    assert!(second.contains("[rw]"), "{second}");
     ui.key(Char('a'));
     ui.wait("").await;
     let project = json!({"path":mirror(&src), "tree":true, "write":true});
@@ -227,7 +252,9 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     let pending = family.request(vec![row(&absent, true)])?;
     ui.open(family).await;
     ui.key(Esc);
-    assert!(family.waiting());
+    assert!(family.pending_request().is_some());
+    assert_eq!(ui.render(), "");
+    assert!(render_bottom_popup(&ui.chat, 98).contains("Waiting for file access"));
     ui.open(family).await;
     ui.key(Delete);
     assert!(!ui.render().contains("Send errors"));
@@ -262,7 +289,7 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     ui.key(Enter);
     ui.key(Char('a'));
     let retry = ui.wait("changed").await;
-    assert!(retry.contains("Check first.") && family.waiting());
+    assert!(retry.contains("Check first.") && family.pending_request().is_some());
     assert_eq!(family.handles()?.len(), 3);
     ui.key(Enter);
     ui.key(Enter);

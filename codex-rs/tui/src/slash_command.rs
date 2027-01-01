@@ -381,6 +381,9 @@ impl SlashCommand {
             SlashCommand::Voice => true,
             SlashCommand::Lands => crate::controller::active(),
             SlashCommand::Access => codex_install_context::host_session::active(),
+            SlashCommand::Permissions | SlashCommand::Yolo | SlashCommand::AutoReview => {
+                !codex_install_context::host_session::active()
+            }
             SlashCommand::Recap => crate::controller::auxiliary_threads(),
             SlashCommand::Rollout | SlashCommand::TestApproval => cfg!(debug_assertions),
             _ => true,

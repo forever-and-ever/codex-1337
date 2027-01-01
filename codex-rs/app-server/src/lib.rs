@@ -441,6 +441,9 @@ pub async fn run_main_with_transport_options(
     let land = matches!(&transport, AppServerTransport::Land(_));
     #[cfg(not(target_os = "linux"))]
     let land = false;
+    if land {
+        codex_core::config::land_review::install_worker();
+    }
     let managed_daemon = land
         || (matches!(&transport, AppServerTransport::UnixSocket { .. })
             && runtime_options.managed_daemon);

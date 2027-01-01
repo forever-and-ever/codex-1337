@@ -15,6 +15,8 @@ use codex_tui::ExitReason;
 enum View {
     Agents,
     Resume,
+    /// Print the names accepted by --land, default first.
+    ListLands,
 }
 
 #[derive(Parser)]
@@ -93,10 +95,6 @@ async fn run() -> anyhow::Result<()> {
         return Ok(());
     }
     ensure!(
-        io::stdin().is_terminal() && io::stdout().is_terminal(),
-        "a terminal is required"
-    );
-    ensure!(
         std::env::var_os("CODEX_HOME").as_deref()
             == Some(std::ffi::OsStr::new("/operator/profile")),
         "start the installed land controller"
@@ -105,7 +103,24 @@ async fn run() -> anyhow::Result<()> {
         options.cd.as_ref().is_none_or(|path| path.is_absolute()),
         "--cd requires an absolute path on the land"
     );
+    let listing = matches!(options.view, Some(View::ListLands));
+    ensure!(
+        !listing || options.land.is_none(),
+        "list-lands takes no --land"
+    );
     let (endpoint, directory) = land::initialize(options.land.as_deref())?;
+    if listing {
+        use std::io::Write as _;
+        let mut out = io::stdout().lock();
+        for id in land::installations().ok_or_else(|| io::Error::other("missing land roster"))? {
+            writeln!(out, "{}", id.label())?;
+        }
+        return Ok(());
+    }
+    ensure!(
+        io::stdin().is_terminal() && io::stdout().is_terminal(),
+        "a terminal is required"
+    );
     #[cfg(target_os = "linux")]
     if codex_install_context::Distribution::running().is_some() && codex_tui::should_host_ui() {
         let status = codex_tui::run_ui_host(None).await?;

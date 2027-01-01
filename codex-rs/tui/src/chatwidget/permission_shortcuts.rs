@@ -70,7 +70,9 @@ impl ChatWidget {
         } else {
             return false;
         };
-        if !self.bottom_pane.no_modal_or_popup_active() {
+        if codex_install_context::host_session::active()
+            || !self.bottom_pane.no_modal_or_popup_active()
+        {
             return false;
         }
         if !matches!(
@@ -109,7 +111,7 @@ impl ChatWidget {
             AskForApproval::from(self.config.permissions.approval_policy.value());
         let active_profile = self.config.permissions.active_permission_profile();
         let mut choices = Vec::new();
-        for preset in builtin_approval_presets() {
+        for preset in discovery.presets() {
             if !matches!(preset.id, "read-only" | "auto") {
                 continue;
             }
@@ -166,11 +168,7 @@ impl ChatWidget {
                             |active| active.id == preset.active_permission_profile.id,
                         )
                 };
-                let label = match (preset.id, reviewer) {
-                    ("auto", ApprovalsReviewer::User) => ASK_FOR_APPROVAL_LABEL,
-                    ("auto", ApprovalsReviewer::AutoReview) => APPROVE_FOR_ME_LABEL,
-                    _ => preset.label,
-                };
+                let label = super::permissions_menu::review_label(&preset, reviewer);
                 choices.push((
                     is_current,
                     PermissionProfileSelection {

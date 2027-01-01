@@ -8,9 +8,10 @@ it. Use separate lands for work that must not mix.
 
 On a managed desktop, `codex` starts in the default land. From a mapped
 project in `~/programming/lands/NAME` it starts in that project instead.
-Use `codex agents` for all lands, or `codex --land NAME` to stay in one.
+Run `codex list-lands` for names, default first. Use `codex agents` for
+all lands or `codex --land NAME` to stay in one.
 Model shortcuts are shared. Logins and routes are subject to the selected
-land's policy. A land's tools have ordinary network access. The Agents
+land's policy. Commands have ordinary network access in Full Access. The Agents
 filter stays in the terminal. Rename chats by hand; recaps are unavailable.
 For an unnamed farm, only the task text goes to the namer. Both farm
 naming and **Approve for me** prefer ChatGPT, then Claude, within the
@@ -45,8 +46,12 @@ follows a job and `land-queue submit -- ./check` returns a job ID. The
 job sees the land's home and scratch disk, not its provider grants or
 network. Use `land-queue --help` for resource options and job control.
 
-Use `/permissions` to change one chat from the next model step.
-Answer any pending prompts separately.
+Use `/permissions` to change action review from the next model step.
+**Approve for me** routes reviewable actions to Guardian; **Ask me**
+sends them to you. Both keep network restrictions. **Full Access** skips
+routine review. All three use the land's files. A change doesn't answer
+an outstanding prompt. On resume, old Workspace and Read Only selections
+keep their reviewer and use land-wide files. Managed limits still apply.
 
 Use [`/lands`](land-access.md) to choose providers, personal skills, Depot workers and
 new-chat permissions or create another land.

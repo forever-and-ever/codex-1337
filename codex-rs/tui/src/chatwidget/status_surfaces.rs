@@ -1359,6 +1359,16 @@ fn matches_window_label(window: &RateLimitWindowDisplay, label: &str) -> bool {
 }
 
 pub(super) fn permissions_display(permissions: &ConfirmedPermissions) -> String {
+    if codex_install_context::host_session::active() {
+        return "Host · /access".to_string();
+    }
+    if permissions
+        .active
+        .as_ref()
+        .is_some_and(|profile| profile.id == codex_config::land_access::REVIEWED)
+    {
+        return permissions.approval_label();
+    }
     if let Some(active) = &permissions.active
         && !active.id.starts_with(':')
     {

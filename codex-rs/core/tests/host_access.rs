@@ -1,7 +1,9 @@
 //! Run alone: opening a governed ledger is irreversible for this process.
 //! No operator authentication or real provider needed.
+use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
+use codex_protocol::protocol::ThreadSettingsOverrides;
 use core_test_support::test_codex::StartThreadOptions;
 use core_test_support::wait_for_event;
 use std::fs;
@@ -29,33 +31,66 @@ async fn governed_host_wire_and_replay() -> Result<()> {
     let unit = sample.path().join("example.service");
     let missing = sample.path().join("alternate.service");
     let shown = format!("/files{}", unit.display());
-    fs::write(&unit, "[Service]\nExecStart=/usr/bin/false\n")?;
     fs::write(sample.path().join("other.service"), "NOT_SHARED")?;
     codex_host_access::attach(home.path(), &uuid::Uuid::new_v4().to_string(), None, false)?;
-    for marker in ["PRIVATE_A", "PRIVATE_B"] {
+    for (marker, start, next) in [
+        (
+            "PRIVATE_A",
+            PermissionProfile::read_only(),
+            PermissionProfile::workspace_write(),
+        ),
+        (
+            "PRIVATE_B",
+            PermissionProfile::workspace_write(),
+            PermissionProfile::Disabled,
+        ),
+    ] {
         fs::write(home.path().join("AGENTS.md"), marker)?;
+        fs::write(&unit, "[Service]\nExecStart=/usr/bin/false\n")?;
         let mut builder = test_codex()
             .with_home(Arc::clone(&home))
             .with_config(move |config| {
                 config.developer_instructions = Some(marker.into());
                 config.base_instructions = Some(marker.into());
+                config
+                    .permissions
+                    .set_permission_profile(start)
+                    .expect("set initial profile");
                 config.permissions.approval_policy =
                     codex_config::Constrained::allow_any(AskForApproval::OnRequest);
             });
+        // Neither a saved preset nor a live reviewer change owns the file view.
+        let call = |id, tool, args: serde_json::Value| {
+            sse(vec![
+                ev_response_created(id),
+                ev_function_call(id, tool, &args.to_string()),
+                ev_completed(id),
+            ])
+        };
+        let probe = json!({"command": "python3 -c 'import os,pathlib; p,=pathlib.Path(\"/files\").rglob(\"example.service\"); print(os.access(p,os.W_OK))'"});
+        let save = json!({"path":shown, "text":"updated"});
         let batch = mount_sse_sequence(&server, vec![
             sse(vec![ev_response_created("a"), ev_function_call("list", "list_access", "{}"), ev_completed("a")]),
             sse(vec![ev_response_created("b"), ev_assistant_message("reply", "ready"), ev_completed("b")]),
             sse(vec![ev_response_created("absent"), ev_function_call("unknown", "request_file_access", r#"{"paths":[{"reason":"Find logs"}]}"#), ev_completed("absent")]),
             sse(vec![ev_response_created("files"), ev_function_call("ask", "request_file_access", &json!({"paths":[{"path":unit,"read_only":true,"reason":"Diagnose service"},{"path":missing,"read_only":true,"reason":"Check alternate location"}]}).to_string()), ev_completed("files")]),
             sse(vec![ev_response_created("c"), ev_function_call("read", "read_file", &json!({"path":shown}).to_string()), ev_completed("c")]),
+            call("original", "host_exec", probe.clone()),
+            call("upgrade", "request_file_access", json!({"paths":[{"path":unit,"reason":"Edit service"}]})),
+            call("approved", "list_access", json!({})),
+            call("before", "host_exec", probe.clone()),
+            call("save", "save_file", save.clone()),
             sse(vec![ev_response_created("extra"), ev_function_call("extra", "request_file_access", &json!({"paths":[{"path":"/example/missing.log","reason":"Read service logs"}]}).to_string()), ev_completed("extra")]),
+            call("writable", "list_access", json!({})),
+            call("after", "host_exec", probe.clone()),
+            call("write", "save_file", save.clone()),
             sse(vec![ev_response_created("d"), ev_assistant_message("summary", "The service exits unsuccessfully."), ev_completed("d")]),
             sse(vec![ev_response_created("e"), ev_completed("e")]),
             sse(vec![ev_response_created("refresh"), ev_assistant_message("digest","Summary of approved service."), ev_completed("refresh")]),
         ]).await;
         let first = builder.build(&server).await?;
         fs::write(first.cwd.path().join("AGENTS.md"), marker)?;
-        first.submit_turn("List access.").await?;
+        first.submit_text_turn("List access.").await?;
         let family = codex_host_access::family(&first.session_configured.thread_id.to_string())?;
         assert!(family.review()?.rows().is_empty());
         let mut notices = codex_host_access::subscribe();
@@ -66,7 +101,19 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             assert_eq!(grants.rows()[0].path(), unit);
             grants.apply("Read first.")?;
             tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
-            family.review()?.decline("Only the unit.")
+            let upgrade = family.review()?;
+            upgrade.apply("")?;
+            tokio::time::timeout(std::time::Duration::from_secs(20), notices.recv()).await??;
+            assert_eq!(fs::read_to_string(&unit)?, "updated");
+            first
+                .codex
+                .update_thread_settings(ThreadSettingsOverrides {
+                    permission_profile: Some(next),
+                    ..Default::default()
+                })
+                .await?;
+            let paused = family.review()?;
+            paused.decline("Only the unit.")
         };
         tokio::try_join!(approve, first.submit_text_turn("Diagnose the service."))?;
         first.codex.ensure_rollout_materialized().await;
@@ -93,7 +140,24 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         wait_for_event(&resumed.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
         resumed.codex.shutdown_and_wait().await?;
         let requests = batch.requests();
-        assert_eq!(requests.len(), 9);
+        assert_eq!(requests.len(), 17);
+        let output = |id: &str| {
+            batch
+                .function_call_output_text(id)
+                .with_context(|| format!("missing {id}"))
+        };
+        let result =
+            |id: &str| -> Result<serde_json::Value> { Ok(serde_json::from_str(&output(id)?)?) };
+        let granted = json!([{"path":shown,"tree":false,"write":true}]);
+        assert_eq!(result("original")?["output"], "False\n");
+        assert_eq!(result("upgrade")?["granted"], granted);
+        assert_eq!(result("approved")?, granted);
+        assert_eq!(result("before")?["output"], "True\n");
+        assert_eq!(result("save")?["exit_code"], 0);
+        assert_eq!(result("writable")?, granted);
+        assert_eq!(result("after")?["output"], "True\n");
+        assert_eq!(result("write")?["exit_code"], 0);
+        assert_eq!(fs::read_to_string(&unit)?, "updated");
         assert!(
             requests[3]
                 .function_call_output_text("unknown")
@@ -112,7 +176,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             ] {
                 assert!(!encoded.contains(secret), "unexpected input {secret}");
             }
-            if i == 8 {
+            if i + 1 == requests.len() {
                 continue;
             }
             let tools = body["tools"].as_array().context("no tools")?;
@@ -150,11 +214,8 @@ async fn governed_host_wire_and_replay() -> Result<()> {
                 "granted":[{"path":shown,"tree":false,"write":false}]
             })
         );
-        let denied = requests[6]
-            .function_call_output_text("extra")
-            .context("no denial")?;
         assert_eq!(
-            serde_json::from_str::<serde_json::Value>(&denied)?,
+            result("extra")?,
             json!({
                 "decision":"denied", "note":"Only the unit.", "granted":[]
             })
