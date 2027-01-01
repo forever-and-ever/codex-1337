@@ -5,24 +5,31 @@ import json
 import os
 import re
 import stat
-import struct
 import subprocess
 import sys
 from contextlib import ExitStack
 from pathlib import Path
 from typing import NoReturn
 
-libc = c.CDLL(None, use_errno=True)
-EMPTY = 0x1000
+from objects import (
+    EMPTY,
+    ControllerState,
+    IndirectPath,
+    backing,
+    checked,
+    controller_cuts,
+    identify,
+    layout,
+    libc,
+    open_path,
+    require,
+)
+
 BIND = 4096
 RECURSIVE = 16384
 PRIVATE = 1 << 18
 OPEN_TREE_CLONE = 1
 AT_RECURSIVE = 0x8000
-NOFOLLOW = os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC
-MOUNT_ID = 0x4000
-BIRTH = 0x800
-SEALS = ("shared:", "master:", "propagate_from:")
 PROGRAMS = [
     "bash",
     "cat",
@@ -79,17 +86,6 @@ STDLIB = Path("/usr/lib") / PY
 LOADER = "ld-linux-x86-64.so.2"
 
 
-def require(ok: bool) -> None:
-    if not ok:
-        raise ValueError("unrepresentable Host projection")
-
-
-def checked(result: int) -> int:
-    if result < 0:
-        raise OSError(c.get_errno(), os.strerror(c.get_errno()))
-    return result
-
-
 def mount(source: str, target: Path, flags: int, kind: bytes | None = None) -> None:
     checked(
         libc.mount(
@@ -98,93 +94,12 @@ def mount(source: str, target: Path, flags: int, kind: bytes | None = None) -> N
     )
 
 
-def unescape(field: str) -> str:
-    return re.sub(r"\\([0-7]{3})", lambda m: chr(int(m[1], 8)), field)
-
-
-def layout(pid: str = "self") -> list[tuple[Path, str, str]]:
-    rows = []
-    for line in Path(f"/proc/{pid}/mountinfo").read_text().splitlines():
-        parts = line.split()
-        if pid != "self":
-            require(not any(f.startswith(SEALS) for f in parts[6 : parts.index("-")]))
-        rows.append((Path(unescape(parts[4])), parts[0], unescape(parts[3])))
-    return rows
-
-
 def boundaries(root: Path, extra: set[Path] | None = None) -> list[str]:
     names = set(extra or ())
     for point, _, _ in layout():
         if point != root and point.is_relative_to(root):
             names.add(point.relative_to(root))
     return sorted(str(name) for name in names if names.isdisjoint(name.parents))
-
-
-class IndirectPath(ValueError):
-    pass
-
-
-def open_path(path: Path) -> int:
-    """No symlinks, including intermediate components and proc magic links."""
-    require(path.is_absolute() and path.anchor == "/" and ".." not in path.parts)
-    fd = os.open("/", NOFOLLOW)
-    try:
-        for name in path.parts[1:]:
-            previous = fd
-            fd = os.open(name, NOFOLLOW, dir_fd=previous)
-            os.close(previous)
-            if stat.S_ISLNK(os.fstat(fd).st_mode):
-                raise IndirectPath
-        return fd
-    except BaseException:
-        os.close(fd)
-        raise
-
-
-def identify(fd: int) -> tuple[bool, str]:
-    info = os.fstat(fd)
-    tree = stat.S_ISDIR(info.st_mode)
-    require(tree or stat.S_ISREG(info.st_mode))
-    # Linux statx: request a non-recycled mount ID and birth timestamp.
-    data = c.create_string_buffer(256)
-    checked(libc.statx(fd, b"", EMPTY, BIRTH | MOUNT_ID, data))
-    require(struct.unpack_from("=I", data)[0] & (BIRTH | MOUNT_ID) == BIRTH | MOUNT_ID)
-    birth = struct.unpack_from("=qI", data, 80)
-    (mount_id,) = struct.unpack_from("=Q", data, 144)
-    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
-    return tree, f"{boot}:{mount_id}:{info.st_dev}:{info.st_ino}:{birth[0]}:{birth[1]}"
-
-
-def backing(fd: int, path: Path) -> Path:
-    mount_id = next(
-        s.split()[1]
-        for s in Path(f"/proc/self/fdinfo/{fd}").read_text().splitlines()
-        if s.startswith("mnt_id:")
-    )
-    point, _, root = next(row for row in layout() if row[1] == mount_id)
-    return Path(root) / path.relative_to(point)
-
-
-class ControllerState(ValueError):
-    pass
-
-
-def controller_cuts(fd: int, path: Path, profile: Path) -> set[Path]:
-    """The controller must not be writable through its own child view."""
-    routes = [(path, profile)]
-    control = open_path(profile)
-    try:
-        if os.fstat(fd).st_dev == os.fstat(control).st_dev:
-            routes.append((backing(fd, path), backing(control, profile)))
-    finally:
-        os.close(control)
-    cuts = set()
-    for route, private in routes:
-        if route.is_relative_to(private):
-            raise ControllerState
-        if private.is_relative_to(route):
-            cuts.add(private.relative_to(route))
-    return cuts
 
 
 def inspect(path: Path, scope: dict) -> dict:
@@ -584,6 +499,25 @@ def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, d
         write = entry["write"]
         expected[target] = (staged, write)
         args.extend(["--bind-fd" if write else "--ro-bind-fd", str(fd), str(target)])
+    # Snapshots come from controller memory, never a path opened by the
+    # executor. A private tmpfs file exists only for this invocation.
+    for index, (name, item) in enumerate(plan.get("copies", {}).items()):
+        path = Path(name)
+        require(plan["scope"]["kind"] == "interactive")
+        require(path.is_absolute() and path != Path("/") and ".." not in path.parts)
+        target = Path("/files") / path.relative_to("/")
+        require(
+            not any(target.is_relative_to(r) or r.is_relative_to(target) for r in roots)
+        )
+        staged = tmp / f"copy-{index}"
+        staged.write_bytes(item["text"].encode())
+        item["staged"] = staged
+        fd = keep(open_path(staged))
+        descriptors.append(fd)
+        expected[target] = (staged, item["write"])
+        args.extend(
+            ["--bind-fd" if item["write"] else "--ro-bind-fd", str(fd), str(target)]
+        )
     if Path("/files") not in roots:
         # Synthetic parents are navigation only. A save beside a selected
         # file must not succeed on an ephemeral copy.
@@ -663,6 +597,31 @@ def launch(plan: dict) -> int:
                 require(packet.endswith(b"\n"))
                 proc.stdin.write(packet)
                 proc.stdin.close()
+                if copies := plan.get("copies"):
+                    # Only the trusted parent frames the response. Never parse
+                    # bytes written to stdout by a command as a copy update.
+                    output = proc.stdout.read(65537)
+                    while proc.stdout.read(32768):
+                        pass
+                    status = proc.wait()
+                    edits = {}
+                    for name, item in copies.items():
+                        if item["write"]:
+                            with item["staged"].open("rb") as stream:
+                                data = stream.read(65537)
+                            require(len(data) <= 65536 and b"\0" not in data)
+                            text = data.decode()
+                            if text != item["text"]:
+                                edits[name] = text
+                    json.dump(
+                        {
+                            "output": output[:65536].decode(errors="replace"),
+                            "truncated": len(output) > 65536,
+                            "edits": edits,
+                        },
+                        sys.stdout,
+                    )
+                    return status
                 while block := proc.stdout.read(32768):
                     sys.stdout.buffer.write(block)
                 return proc.wait()

@@ -17,10 +17,15 @@ use ratatui::layout::Rect;
 use serde_json::json;
 
 use super::ChatWidget;
+use super::Editor;
+use super::Page;
+use super::review::Review;
+use crate::bottom_pane::BottomPaneView;
 use crate::chatwidget::tests::make_chatwidget_manual_with_sender;
 use crate::chatwidget::tests::render_bottom_popup;
 use crate::render::renderable::Renderable;
 use crate::terminal_program_status::ProgramStatusKind;
+use crate::tui::FrameRequester;
 
 struct Screen {
     chat: ChatWidget,
@@ -114,7 +119,12 @@ fn mirror(path: &Path) -> String {
 fn row(path: &Path, read_only: bool) -> Suggestion {
     Suggestion {
         path: path.display().to_string(),
-        read_only,
+        access: if read_only {
+            codex_host_access::Access::Read
+        } else {
+            codex_host_access::Access::Edit
+        },
+        admin: false,
         reason: "Edit and test the approval screen.".into(),
     }
 }
@@ -389,5 +399,107 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     ui.key(Char('a'));
     ui.wait("").await;
     assert_eq!(family.handles()?, [] as [codex_host_access::Handle; 0]);
+
+    let request = family.request(vec![row(dir.path(), true)])?;
+    ui.wait("New Files Request").await;
+    ui.key(Char('l'));
+    let list = ui.render();
+    assert!(
+        list.contains("[ls]") && list.contains("Names and types only"),
+        "{list}"
+    );
+    ui.key(Char('a'));
+    ui.wait("").await;
+    let listing = serde_json::to_value(request.answer().await?)?;
+    let entries = listing["granted"][0]["entries"]
+        .as_array()
+        .expect("listing");
+    assert!(
+        entries
+            .iter()
+            .any(|e| e["name"] == "second.txt" && e["kind"] == "file")
+    );
+
+    // The editor is linked to the production controller. Only inspect and
+    // decline privileged requests here; authentication belongs to Host.
+    let request = family.request(vec![row(&absent, false), row(&docs, true)])?;
+    ui.wait("New Files Request").await;
+    ui.key(Char('n'));
+    ui.key(Down);
+    ui.key(Char('r'));
+    let root = ui.render();
+    assert!(
+        root.contains("[new] root") && root.contains("[r]") && root.contains("Approve 2"),
+        "{root}"
+    );
+    ui.key(Char('d'));
+    ui.wait("").await;
+    assert!(matches!(
+        request.answer().await?,
+        codex_host_access::Decision::Denied { .. }
+    ));
+    assert!(!absent.exists());
+
+    // Render the same combined review used by the controller, including a
+    // missing final newline, a terminal control, and a new file with no body.
+    let mut dialog = Editor::new(
+        family,
+        None,
+        super::FilePointer::default(),
+        FrameRequester::test_dummy(),
+    );
+    dialog.finish(Ok(super::Update::Open(family.review()?, None)));
+    dialog.page = Page::Review(Review::from_changes(
+        [
+            ("/example/settings", "x=1\n", "x=2\x1b \r\nmore", None),
+            (
+                "/example/new",
+                "",
+                "",
+                Some(codex_host_access::CreationMode::Private),
+            ),
+        ]
+        .into_iter(),
+    ));
+    let draw = |width, height| {
+        let area = Rect::new(0, 0, width, height);
+        let mut buf = Buffer::empty(area);
+        dialog.render(area, &mut buf);
+        (0..height)
+            .map(|y| (0..width).map(|x| buf[(x, y)].symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    let frame = draw(62, 18);
+    for needle in [
+        "Review root changes",
+        "/example/settings",
+        "-x=1",
+        r"+x=2\u{1b} \r",
+        "No newline",
+        "/example/new",
+        "M root:root 0600",
+        "A Install all 2",
+    ] {
+        assert!(frame.contains(needle), "missing {needle}\n{frame}");
+    }
+    dialog.handle_key_event(Char('m').into());
+    // The edited state must have been drawn before the install key works.
+    dialog.handle_key_event(Char('a').into());
+    assert!(dialog.pending.is_none());
+    let Page::Review(review) = &dialog.page else {
+        anyhow::bail!("Missing review")
+    };
+    assert_eq!(
+        review.files[1].mode,
+        Some(codex_host_access::CreationMode::Readable)
+    );
+    dialog.handle_key_event(Tab.into());
+    let Page::Review(review) = &dialog.page else {
+        anyhow::bail!("Missing review")
+    };
+    assert!(review.offset > 0);
+    dialog.handle_key_event(Esc.into());
+    assert!(matches!(dialog.page, Page::List));
     Ok(())
 }

@@ -2,6 +2,7 @@
 //! location while it is being entered, or an edit that hasn't been drawn.
 mod paint;
 mod picker;
+mod review;
 #[cfg(test)]
 mod tests;
 
@@ -43,6 +44,7 @@ use crate::tui::FrameRequester;
 use paint::Painted;
 use picker::Location;
 use picker::Picker;
+use review::Review;
 
 const VIEW: &str = "host-files";
 
@@ -153,6 +155,7 @@ enum Page {
     Path(Location),
     Browse(Location, Box<Picker>),
     Details { lines: Vec<String>, offset: usize },
+    Review(Review),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -162,6 +165,13 @@ enum Action {
     Note,
     Choose(usize),
     Toggle(usize),
+    Admin(usize),
+    List(usize),
+    Create(usize),
+    Review,
+    Mode(usize),
+    Next,
+    Install,
     Remove(usize),
     Undo,
     Add,
@@ -174,7 +184,8 @@ enum Action {
 }
 
 enum Update {
-    Open(Draft),
+    Open(Draft, Option<Review>),
+    Review(Review),
     Selected(Draft, usize),
     Browse(Box<Picker>),
     Details(Vec<String>),
@@ -229,7 +240,9 @@ impl Editor {
             painted: RefCell::default(),
         };
         view.run(WorkKind::Inspect, move || {
-            Ok(Update::Open(family.review()?))
+            let draft = family.review()?;
+            let review = draft.installing().then(|| Review::new(&draft));
+            Ok(Update::Open(draft, review))
         });
         view
     }
@@ -248,8 +261,14 @@ impl Editor {
         self.pending = None;
         self.painted.take();
         match result {
-            Ok(Update::Open(draft)) if self.ticket == draft.ticket() => self.draft = Some(draft),
-            Ok(Update::Open(_) | Update::Committed) => self.done = true,
+            Ok(Update::Open(draft, review)) if self.ticket == draft.ticket() => {
+                self.draft = Some(draft);
+                if let Some(review) = review {
+                    self.page = Page::Review(review);
+                }
+            }
+            Ok(Update::Review(review)) => self.page = Page::Review(review),
+            Ok(Update::Open(..) | Update::Committed) => self.done = true,
             Ok(Update::Selected(draft, index)) => {
                 self.selected = index;
                 self.draft = Some(draft);
@@ -271,7 +290,9 @@ impl Editor {
         let (index, last) = match &mut self.page {
             Page::List => (&mut self.selected, draft.rows().len().saturating_sub(1)),
             Page::Browse(_, picker) => (&mut picker.index, picker.visible.len().saturating_sub(1)),
-            Page::Details { offset, .. } => (offset, self.painted.borrow().max_scroll),
+            Page::Details { offset, .. } | Page::Review(Review { offset, .. }) => {
+                (offset, self.painted.borrow().max_scroll)
+            }
             _ => return,
         };
         *index = index.saturating_add_signed(delta).min(last);
@@ -288,7 +309,8 @@ impl Editor {
 
     fn back(&mut self) {
         self.page = match std::mem::replace(&mut self.page, Page::List) {
-            Page::List => {
+            Page::Review(_) if self.ticket.is_none() => Page::List,
+            Page::List | Page::Review(_) => {
                 self.defer();
                 Page::List
             }
@@ -309,6 +331,39 @@ impl Editor {
         };
         match action {
             Action::Back => self.back(),
+            Action::Review if painted.offers(action) => {
+                if draft.edited() {
+                    self.error = Some("Apply the access changes first.".into());
+                    return;
+                }
+                let draft = draft.clone();
+                self.run(WorkKind::Inspect, move || {
+                    Ok(Update::Review(Review::new(&draft)))
+                });
+            }
+            Action::Next => {
+                if let Page::Review(review) = &mut self.page {
+                    review.next();
+                }
+            }
+            Action::Mode(index) if painted.offers(action) => {
+                if let Page::Review(review) = &mut self.page
+                    && let Some(mode) = &mut review.files[index].mode
+                {
+                    mode.toggle();
+                }
+            }
+            Action::Install if painted.offers(action) => {
+                let Page::Review(review) = &self.page else {
+                    return;
+                };
+                let mut draft = draft.clone();
+                review.prepare(&mut draft);
+                self.run(WorkKind::Commit, move || {
+                    draft.install()?;
+                    Ok(Update::Committed)
+                });
+            }
             Action::Approve if painted.offers(action) => {
                 if !draft.requesting()
                     && let Some(index) = draft.first_issue()
@@ -339,6 +394,12 @@ impl Editor {
                 self.selected = i;
                 draft.toggle(i);
             }
+            Action::Admin(i) => {
+                self.selected = i;
+                draft.toggle_admin(i);
+            }
+            Action::List(i) => draft.list_only(i),
+            Action::Create(i) => draft.create(i),
             Action::Remove(i) => {
                 draft.remove(i);
                 self.selected = i.min(draft.rows().len().saturating_sub(1));
@@ -547,8 +608,24 @@ impl BottomPaneView for Editor {
         };
         let i = self.selected;
         let action = match (&self.page, code) {
+            (Page::Review(_), Char('a')) => Action::Install,
+            (Page::Review(_) | Page::List, Char('d')) => Action::Deny,
+            (Page::Review(_), Tab) => Action::Next,
+            (Page::Review(_), Char('m')) => {
+                let target = self
+                    .painted
+                    .borrow()
+                    .targets
+                    .iter()
+                    .find_map(|(_, a)| matches!(a, Action::Mode(_)).then_some(*a));
+                let Some(action) = target else { return };
+                action
+            }
+            (Page::List, Char('r')) => Action::Admin(i),
+            (Page::List, Char('l')) => Action::List(i),
+            (Page::List, Char('n')) => Action::Create(i),
+            (Page::List, Char('i')) => Action::Review,
             (Page::List, Char('a')) => Action::Approve,
-            (Page::List, Char('d')) => Action::Deny,
             (Page::List, Char('f')) => Action::Note,
             (Page::List, Enter) => Action::Choose(i),
             (Page::List, Char(' ')) => Action::Toggle(i),

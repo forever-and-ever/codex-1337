@@ -90,3 +90,27 @@ pub(super) fn writable(grant: bool, same_object: bool, read_only: bool) -> Optio
         None
     }
 }
+
+/// A management review (no request) cannot answer an arriving request.
+/// Closing a request cannot turn its review into a management action.
+#[cfg_attr(verus_keep_ghost, verus_spec(out =>
+    ensures
+        #![verifier::proof_note("A working copy cannot install itself or outlive its review")]
+        out.is_some() <==> edits > 0 && request == pending && attended && shown == current,
+        out.is_some() ==> out.unwrap() == contents,
+))]
+pub(super) fn install<T>(
+    edits: usize,
+    request: Option<u128>,
+    pending: Option<u128>,
+    attended: bool,
+    shown: u64,
+    current: u64,
+    contents: T,
+) -> Option<T> {
+    if edits > 0 && request == pending && attended && shown == current {
+        Some(contents)
+    } else {
+        None
+    }
+}

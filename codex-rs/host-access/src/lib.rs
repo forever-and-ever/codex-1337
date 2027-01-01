@@ -1,5 +1,6 @@
 //! The embedded Host has one operator and one execution boundary. Neither
 //! ordinary land RPC nor a serialized prompt can carry the operator channel.
+mod admin;
 mod batch;
 mod launch;
 mod law;
@@ -13,16 +14,22 @@ use std::os::unix::fs::DirBuilderExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::MutexGuard;
 use std::sync::OnceLock;
 
+pub use admin::Access;
+pub use admin::CreationMode;
+use admin::Snapshot;
+use admin::Snapshots;
 use anyhow::Context;
 use anyhow::Result;
 use anyhow::ensure;
 pub use batch::Batch;
 pub use batch::batch;
 pub use launch::Action;
+pub use launch::CopyFailure;
 pub use launch::Outcome;
 pub use launch::Read;
 pub use launch::Save;
@@ -58,6 +65,8 @@ struct Table {
     // Absolute keys mirror the desktop. A single relative component is a
     // private name issued by an earlier Host or an explicit batch alias.
     grants: BTreeMap<String, Grant>,
+    #[serde(skip)]
+    snapshots: Arc<Snapshots>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,13 +100,31 @@ pub struct Handle {
     pub path: String,
     pub tree: bool,
     pub write: bool,
+    #[serde(flatten)]
+    snapshot: Option<admin::Description>,
 }
 
 impl Table {
+    fn len(&self) -> usize {
+        self.grants.len() + self.snapshots.len()
+    }
+
+    fn changes(&self) -> BTreeMap<&str, admin::Change<'_>> {
+        self.snapshots
+            .iter()
+            .filter_map(|(name, snapshot)| snapshot.change().map(|change| (name.as_str(), change)))
+            .collect()
+    }
+
     fn handles(&self) -> Vec<Handle> {
         self.grants
             .iter()
             .map(|(key, grant)| grant.handle(key))
+            .chain(
+                self.snapshots
+                    .iter()
+                    .map(|(key, snapshot)| snapshot.handle(key)),
+            )
             .collect()
     }
 }
@@ -108,6 +135,7 @@ impl Grant {
             path: destination(key),
             tree: self.tree(),
             write: self.write,
+            snapshot: None,
         }
     }
     pub fn path(&self) -> &Path {
@@ -124,6 +152,9 @@ impl Grant {
 struct Desk {
     root: PathBuf,
     batch: Option<Batch>,
+    // Another controller's subsequent revision can invalidate copies,
+    // but never inherits them or restores them from the ledger.
+    window: Mutex<BTreeMap<Uuid, (u64, Arc<Snapshots>)>>,
     pending: Mutex<BTreeMap<Uuid, operator::Pending>>,
     jobs: Mutex<BTreeMap<Uuid, tokio::sync::broadcast::Sender<()>>>,
     counts: Mutex<BTreeMap<Uuid, (Uuid, usize)>>,
@@ -155,6 +186,7 @@ impl Desk {
         Self {
             root: Self::root(home),
             batch: None,
+            window: Mutex::default(),
             pending: Mutex::default(),
             jobs: Mutex::default(),
             counts: Mutex::default(),
@@ -170,11 +202,25 @@ impl Desk {
             .append(true)
             .open(self.root.join("lock"))?;
         lock.lock()?;
-        let ledger: Ledger = match File::open(self.root.join("families.json")) {
+        let mut ledger: Ledger = match File::open(self.root.join("families.json")) {
             Ok(file) => serde_json::from_reader(file)?,
             Err(e) if e.kind() == ErrorKind::NotFound => Ledger::default(),
             Err(e) => return Err(e.into()),
         };
+        let mut window = self
+            .window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        window.retain(|id, (revision, copies)| {
+            if let Some(table) = ledger.tables.get_mut(id)
+                && table.revision == *revision
+            {
+                table.snapshots = Arc::clone(copies);
+                true
+            } else {
+                false
+            }
+        });
         for table in ledger.tables.values() {
             for (key, grant) in &table.grants {
                 ensure!(
@@ -196,6 +242,17 @@ impl Desk {
         file.as_file().sync_all()?;
         file.persist(self.root.join("families.json"))?;
         File::open(&self.root)?.sync_all()?;
+        let mut window = self
+            .window
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for (id, table) in &locked.ledger.tables {
+            if table.snapshots.is_empty() {
+                window.remove(id);
+            } else {
+                window.insert(*id, (table.revision, Arc::clone(&table.snapshots)));
+            }
+        }
         Ok(())
     }
 
@@ -232,7 +289,7 @@ impl Desk {
         if !resume {
             self.publish(&doc)?;
         }
-        self.counts().insert(thread, (family, table.grants.len()));
+        self.counts().insert(thread, (family, table.len()));
         Ok(())
     }
 }

@@ -137,19 +137,15 @@ impl Picker {
 pub(super) fn details(draft: &Draft, index: usize, note: &str) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(row) = draft.rows().get(index) {
-        lines.push(format!(
-            "{}  {}",
-            row.path().display(),
-            mode(row.writable())
-        ));
+        lines.push(format!("{}  {}", row.path().display(), row.label()));
         if let Some(suggestion) = row.suggestion() {
             lines.push(suggestion.reason.clone());
             if row.path() != codex_host_access::desktop_path(&suggestion.path) {
                 lines.push(format!("Requested: {}", suggestion.path));
             }
         }
-        if let Some(grant) = draft.existing(row) {
-            lines.push(format!("Currently {}", mode(grant.writable())));
+        if let Some(old) = draft.previous(row) {
+            lines.push(format!("Currently {old}"));
         }
         if row.resolved() {
             match draft.exclusions(row) {
@@ -170,14 +166,12 @@ pub(super) fn details(draft: &Draft, index: usize, note: &str) -> Vec<String> {
         "Forks, side chats and workers share access until revoked. Rewind keeps it.".into(),
         "Folders include future files, not nested mounts or the active Host profile.".into(),
         "The agent sees approved desktop paths under /files.".into(),
+        "[ls] shares names and types only. Root files are working copies.".into(),
+        "Listings and copies last until this window closes. Review edits before installing.".into(),
         "Revocation affects new commands, not running ones or copies.".into(),
     ]);
     if draft.requesting() {
         lines.push("Removing a request leaves existing access intact.".into());
     }
     lines
-}
-
-pub(super) fn mode(write: bool) -> &'static str {
-    if write { "[rw]" } else { "[r]" }
 }

@@ -44,6 +44,7 @@ REQUIRED = {
     "kernels": {
         "host_access::advance",
         "host_access::cut",
+        "host_access::install",
         "host_access::join",
         "host_access::release",
         "host_access::writable",

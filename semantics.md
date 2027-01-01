@@ -78,8 +78,8 @@ copy. Rewind and resume never restore earlier rights. Unknown history is
 not executable. Preserve the records. No thread in a land joins a Host family.
 
 Only the operator may commit a batch against the displayed family and
-revision. Apply all changes durably or none. A canceled request, stale
-answer, lost controller or missing grant cannot authorize work. A request
+revision. Publish the table as a unit. Persist only live grants. A canceled
+request, stale answer, lost controller or missing grant cannot authorize work. A request
 requires a concrete desktop path for every item. It is a suggestion, not
 an existence oracle. The operator sees the paths, rights, audience and
 scope. Only approved locations, including substitutions, enter the model
@@ -89,7 +89,7 @@ For an interactive selection p on the desktop, its image is /files followed
 by p. In particular / maps to /files. Insert only the ancestors needed to
 reach selected objects; never import their siblings. The projection is
 injective and preserves ancestry. No path category narrows interactive
-authority: ordinary files and trees are bounded by the operator's Unix
+authority: live files and trees are bounded by the operator's Unix
 rights and the grant. Live kernel interfaces are not ordinary
 files. The active controller profile is outside its own projection, even
 through an ancestor. Report exclusions to the operator. This is not an
@@ -110,7 +110,7 @@ or cancellation is not a decision. Approval and denial carry the operator's
 note, if any. Only explicit management edits replace the table. Listing
 access always projects the whole current table.
 
-A grant identifies one file or tree on one mount. Include future ordinary
+A live grant identifies one file or tree on one mount. Include future ordinary
 children of a tree. Exclude first mount boundaries **both** at selection
 and in the dispatch snapshot, including same-device binds and files. A
 boundary may reveal its name and an inert placeholder, never its contents
@@ -119,10 +119,36 @@ Changing the mount layout alone never authorizes a new mounted source.
 Suspend an ambiguous or replaced binding. These are route guarantees,
 not a claim that the same bytes have no other name.
 
+A listing is a snapshot of immediate names and entry kinds, never a
+directory grant. It imports no child, link target, nested mount or file
+contents. An independently approved child can coexist with it.
+
+Administrator file access is explicit and confined to the Host or Operator
+window. Only after the operator approves an exact batch and authenticates
+may the controller copy directory listings or ordinary text files as root. Neither the executor nor the model receives an elevated
+identity, a privileged handle or an authentication channel. Listings and
+working copies belong to the requesting family, not the persistent grant
+ledger. Their contents can still enter history through ordinary tool replies.
+Revoke them like other grants. Never infer elevation from a failed lookup.
+
+An administrator edit changes only the working copy. Only a separate
+operator decision over the complete proposed changes, with fresh
+authentication, may install them. Bind it to this family, request, table
+revision, targets and exact bytes. Recheck every original's identity,
+metadata and contents before writing any. Reject indirect, special or
+multiply linked targets. Preserve ownership and mode. Creation requires
+an explicit request for an absent name in an existing directory. Pin the
+directory identity at approval; refuse replacement, even after review. Only
+the operator can switch a new file from root:root 0600 to root:root 0644 in
+the diff. No new directories, deletion, implicit retry or claim of atomicity
+across files. Report partial or uncertain completion. No denied or stale
+approval may publish a copy or release an install. Assume unrelated writers do not race the final checked
+write; external changes while reviewing must invalidate the proposal.
+
 The family table alone determines the interactive Host file view. Project
-each grant's write bit unchanged into both listings and execution. A changed
-object or a read-only mount under a writable grant invalidates the view;
-never silently downgrade. Ordinary chat presets, including old Read Only
+each live grant or working copy's write bit unchanged into both listings
+and execution. A changed live object or a read-only mount under a writable
+grant invalidates the view; never silently downgrade. Ordinary chat presets, including old Read Only
 selections, have no say. Do not send Host context to Guardian. Reject an
 incompatible mandatory policy instead of executing outside it. Fixed jobs
 retain their own immutable table.

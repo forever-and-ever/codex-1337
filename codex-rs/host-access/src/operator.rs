@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::LazyLock;
 use std::sync::MutexGuard;
 use std::sync::PoisonError;
@@ -14,13 +15,19 @@ use tokio::sync::broadcast;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
+use crate::Access;
 use crate::Binding;
 use crate::Desk;
 use crate::Family;
 use crate::Grant;
 use crate::Handle;
+use crate::Snapshot;
 use crate::Table;
+use crate::admin;
+use crate::admin::CreationMode;
+use crate::admin::Original;
 use crate::launch;
+use crate::launch::LookupFailure;
 use crate::law;
 
 static NOTICES: LazyLock<broadcast::Sender<()>> = LazyLock::new(|| broadcast::channel(8).0);
@@ -34,8 +41,24 @@ pub fn subscribe() -> broadcast::Receiver<()> {
 pub struct Suggestion {
     pub path: String,
     pub reason: String,
+    #[serde(default, alias = "read_only", deserialize_with = "requested_access")]
+    pub access: Access,
     #[serde(default)]
-    pub read_only: bool,
+    pub admin: bool,
+}
+
+// Live chats may still have a read_only request in context.
+fn requested_access<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Access, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Input {
+        Current(Access),
+        Legacy(bool),
+    }
+    Ok(match Input::deserialize(d)? {
+        Input::Current(a) => a,
+        Input::Legacy(read_only) => Access::file(!read_only),
+    })
 }
 
 pub fn desktop_path(text: &str) -> PathBuf {
@@ -80,6 +103,9 @@ pub struct FileError {
 #[derive(Debug, Serialize)]
 #[serde(tag = "decision", rename_all = "lowercase")]
 pub enum Decision {
+    Installed {
+        paths: Vec<String>,
+    },
     Approved {
         #[serde(skip_serializing_if = "Option::is_none")]
         note: Option<String>,
@@ -106,6 +132,7 @@ fn message(note: &str) -> Option<String> {
 pub struct Ticket {
     id: Uuid,
     thread: Uuid,
+    install: Option<u64>,
 }
 
 impl Ticket {
@@ -172,7 +199,7 @@ enum Source {
 #[derive(Clone)]
 struct Unavailable {
     path: PathBuf,
-    message: &'static str,
+    problem: LookupFailure,
 }
 
 enum Issue<'a> {
@@ -218,7 +245,8 @@ impl Issue<'_> {
 pub struct Row {
     source: Source,
     target: Result<Binding, Unavailable>,
-    write: bool,
+    pub access: Access,
+    pub admin: bool,
 }
 
 impl Row {
@@ -248,6 +276,9 @@ impl Row {
     }
 
     pub fn exclusion_count(&self) -> usize {
+        if self.snapshot() {
+            return 0;
+        }
         self.target.as_ref().map_or(0, |binding| binding.cuts.len())
     }
 
@@ -256,7 +287,28 @@ impl Row {
     }
 
     pub fn writable(&self) -> bool {
-        self.write
+        self.access == Access::Edit
+    }
+
+    pub fn can_create(&self) -> bool {
+        self.target.as_ref().is_err_and(|e| {
+            matches!(
+                e.problem,
+                LookupFailure::Missing | LookupFailure::Unreadable
+            )
+        })
+    }
+
+    fn snapshot(&self) -> bool {
+        self.admin || self.access == Access::List
+    }
+
+    fn covers(&self, other: &Path) -> bool {
+        !self.snapshot() && self.target.as_ref().is_ok_and(|b| b.covers(other))
+    }
+
+    pub fn label(&self) -> String {
+        self.access.badge(self.admin)
     }
 
     pub fn resolved(&self) -> bool {
@@ -280,6 +332,10 @@ impl Family {
             "Request 1–16 files or directories."
         );
         for (i, row) in rows.iter().enumerate() {
+            ensure!(
+                row.admin || row.access != Access::Create,
+                "New files require admin: true."
+            );
             let path = desktop_path(&row.path);
             ensure!(
                 path.is_absolute()
@@ -295,6 +351,18 @@ impl Family {
                 "Give distinct absolute desktop paths and a short reason for each."
             );
         }
+        self.enqueue(rows, None)
+    }
+
+    pub fn request_install(self) -> Result<Request> {
+        ensure!(self.desk.batch.is_none(), "Batch grants are fixed.");
+        let revision = self
+            .with_table(|_, t| (!t.changes().is_empty()).then_some(t.revision))?
+            .context("No pending system edits.")?;
+        self.enqueue(Vec::new(), Some(revision))
+    }
+
+    fn enqueue(self, rows: Vec<Suggestion>, install: Option<u64>) -> Result<Request> {
         let (sender, reply) = oneshot::channel();
         let mut pending = self.desk.pending();
         ensure!(
@@ -305,6 +373,7 @@ impl Family {
         let ticket = Ticket {
             id,
             thread: self.thread,
+            install,
         };
         pending.insert(
             self.id,
@@ -349,7 +418,7 @@ impl Family {
         let initial = self.table(&doc)?.clone();
         for (id, n) in self.desk.counts().values_mut() {
             if *id == self.id {
-                *n = initial.grants.len();
+                *n = initial.len();
             }
         }
         drop(doc);
@@ -367,22 +436,37 @@ impl Family {
                 .zip(paths)
                 .zip(targets)
                 .map(|((suggestion, path), result)| Row {
-                    target: result.map_err(|message| Unavailable { path, message }),
-                    write: !suggestion.read_only,
+                    target: result.map_err(|problem| Unavailable { path, problem }),
+                    access: suggestion.access,
+                    admin: suggestion.admin,
                     source: Source::Request(suggestion),
                 })
                 .collect();
             (Some(ticket), rows)
         } else {
-            let rows = initial
+            let mut rows: Vec<_> = initial
                 .grants
                 .iter()
                 .map(|(name, grant)| Row {
                     source: Source::Existing(name.clone()),
                     target: Ok(grant.binding.clone()),
-                    write: grant.write,
+                    access: Access::file(grant.write),
+                    admin: false,
                 })
                 .collect();
+            let paths = initial.snapshots.keys().map(Path::new).collect::<Vec<_>>();
+            let lookup = launch::lookup(&self.desk.root, &paths)?;
+            for ((name, item), target) in initial.snapshots.iter().zip(lookup) {
+                rows.push(Row {
+                    source: Source::Existing(name.clone()),
+                    target: target.map_err(|problem| Unavailable {
+                        path: PathBuf::from(name),
+                        problem,
+                    }),
+                    access: item.access(),
+                    admin: item.admin(),
+                });
+            }
             (None, rows)
         };
         Ok(Draft {
@@ -430,23 +514,65 @@ impl Draft {
         &self.initial.grants
     }
 
-    pub fn existing(&self, row: &Row) -> Option<&Grant> {
-        self.original()
-            .values()
-            .find(|old| old.path() == row.path())
+    pub fn previous(&self, row: &Row) -> Option<String> {
+        let label = if let Some(s) = row
+            .path()
+            .to_str()
+            .and_then(|path| self.initial.snapshots.get(path))
+        {
+            s.access().badge(s.admin())
+        } else {
+            let old = self
+                .original()
+                .values()
+                .find(|old| old.path() == row.path())?;
+            Access::file(old.write).badge(false)
+        };
+        (self.requesting() || row.label() != label).then_some(label)
     }
 
     pub fn exclusions(&self, row: &Row) -> Result<Vec<PathBuf>> {
+        if row.snapshot() {
+            return Ok(Vec::new());
+        }
         let binding = row
             .target
             .as_ref()
-            .map_err(|e| anyhow::Error::msg(e.message))?;
+            .map_err(|e| anyhow::Error::msg(e.problem.message()))?;
         launch::current_cuts(self.family, binding)
     }
 
     pub fn toggle(&mut self, index: usize) {
         if let Some(row) = self.rows.get_mut(index) {
-            row.write = !row.write;
+            row.access = Access::file(row.access == Access::Read);
+        }
+    }
+
+    pub fn toggle_admin(&mut self, index: usize) {
+        if let Some(row) = self.rows.get_mut(index) {
+            row.admin = !row.admin;
+            if row.access == Access::Create {
+                row.access = Access::Edit;
+            } else if row.tree() && row.admin {
+                row.access = Access::List;
+            }
+        }
+    }
+
+    pub fn create(&mut self, index: usize) {
+        if let Some(row) = self.rows.get_mut(index)
+            && row.can_create()
+        {
+            row.admin = true;
+            row.access = Access::Create;
+        }
+    }
+
+    pub fn list_only(&mut self, index: usize) {
+        if let Some(row) = self.rows.get_mut(index)
+            && (row.tree() || !row.resolved())
+        {
+            row.access = Access::List;
         }
     }
 
@@ -480,12 +606,29 @@ impl Draft {
             path.to_str().is_some_and(|s| plain(s, 4096)),
             "Unsupported file name."
         );
-        let binding = launch::inspect(&self.family.desk.root, path)?;
+        ensure!(
+            self.rows
+                .get(index)
+                .is_none_or(|r| self.kept_snapshot(r).is_none_or(|s| s.change().is_none())),
+            "Install or remove the edited copy first."
+        );
+        let result = launch::lookup(&self.family.desk.root, &[path])?
+            .pop()
+            .context("No file selected")?;
+        if let Err(problem) = result
+            && !matches!(problem, LookupFailure::Unreadable | LookupFailure::Missing)
+        {
+            anyhow::bail!("{}", problem.message());
+        }
+        let target = result.map_err(|problem| Unavailable {
+            path: path.to_owned(),
+            problem,
+        });
         if let Some(row) = self.rows.get_mut(index) {
             if self.request.is_none() {
                 row.source = Source::Selected;
             }
-            row.target = Ok(binding);
+            row.target = target;
         } else {
             ensure!(
                 !self.requesting() && index == self.rows.len(),
@@ -494,43 +637,104 @@ impl Draft {
             ensure!(index < 64, "At most 64 paths per family.");
             self.rows.push(Row {
                 source: Source::Selected,
-                write: !binding.read_only,
-                target: Ok(binding),
+                access: Access::file(target.as_ref().is_ok_and(|b| !b.read_only)),
+                admin: false,
+                target,
             });
         }
         Ok(())
     }
 
     /// Only the operator sees the paths behind conflicts.
-    fn check(&self, index: usize) -> Result<&Binding, Issue<'_>> {
+    fn check(&self, index: usize) -> Result<(), Issue<'_>> {
         let row = &self.rows[index];
-        let binding = row.target.as_ref().map_err(|e| Issue::Lookup(e.message))?;
-        if row.write && binding.read_only {
-            return Err(Issue::ReadOnly);
+        if self.kept_snapshot(row).is_none() {
+            if row.snapshot()
+                && (!row.path().is_absolute()
+                    || row.path().components().collect::<PathBuf>().as_os_str()
+                        != row.path().as_os_str())
+            {
+                return Err(Issue::Lookup(
+                    "Use a full path without redundant separators or dots.",
+                ));
+            }
+            if row.snapshot() && row.named() {
+                return Err(Issue::Lookup("Reselect the path to take a snapshot."));
+            }
+            if row.access == Access::Create && (!row.admin || !row.can_create()) {
+                return Err(Issue::Lookup("Create needs a new file name."));
+            }
+            match &row.target {
+                Err(e)
+                    if !row.admin
+                        || !matches!(e.problem, LookupFailure::Unreadable)
+                            && row.access != Access::Create =>
+                {
+                    return Err(Issue::Lookup(e.problem.message()));
+                }
+                Ok(b) if row.access == Access::List && !b.tree => {
+                    return Err(Issue::Lookup("[ls] needs a directory."));
+                }
+                Ok(b) if row.admin && b.tree && row.access != Access::List => {
+                    return Err(Issue::Lookup("Root folders support [ls] only."));
+                }
+                Ok(b) if !row.admin && row.writable() && b.read_only => {
+                    return Err(Issue::ReadOnly);
+                }
+                _ => {}
+            }
+            if self
+                .initial
+                .snapshots
+                .get(row.key().unwrap_or_default())
+                .is_some_and(|s| s.change().is_some())
+            {
+                return Err(Issue::Lookup(
+                    "Pending edits. Install them or revoke this copy first.",
+                ));
+            }
         }
         if self.requesting() {
             for old in self.original().values() {
                 if old.path() == row.path() {
-                    if &old.binding != binding {
+                    if row.target.as_ref().ok() != Some(&old.binding) {
                         return Err(Issue::Changed);
                     }
-                } else if old.binding.covers(&binding.path) {
+                } else if old.binding.covers(row.path()) && row.access != Access::List {
                     return Err(Issue::Covered(old));
-                } else if binding.covers(old.path()) {
+                } else if row.covers(old.path()) {
                     return Err(Issue::Contains(old.path()));
                 }
             }
+            for (name, old) in self.initial.snapshots.iter() {
+                let path = Path::new(name);
+                if !matches!(old, Snapshot::Listing { .. })
+                    && row.path() != path
+                    && row.covers(path)
+                {
+                    return Err(Issue::Contains(path));
+                }
+            }
         }
-        let overlaps = |b: &Binding| b.covers(&binding.path) || binding.covers(&b.path);
-        if let Some((_, other)) = self
-            .rows
-            .iter()
-            .enumerate()
-            .find(|(i, other)| *i != index && other.target.as_ref().is_ok_and(overlaps))
-        {
+        if let Some((_, other)) = self.rows.iter().enumerate().find(|(i, other)| {
+            *i != index
+                && (other.path() == row.path()
+                    || row.access != Access::List && other.covers(row.path())
+                    || other.access != Access::List && row.covers(other.path()))
+        }) {
             return Err(Issue::Overlap(other.path()));
         }
-        Ok(binding)
+        Ok(())
+    }
+
+    fn kept_snapshot(&self, row: &Row) -> Option<&Snapshot> {
+        let Source::Existing(key) = &row.source else {
+            return None;
+        };
+        self.initial
+            .snapshots
+            .get(key)
+            .filter(|item| item.access() == row.access && item.admin() == row.admin)
     }
 
     pub fn issue(&self, index: usize) -> Option<String> {
@@ -548,7 +752,142 @@ impl Draft {
         (0..self.rows.len()).find(|&index| self.check(index).is_err())
     }
 
+    pub fn installing(&self) -> bool {
+        self.request.is_some_and(|t| t.install.is_some())
+    }
+
+    pub fn edited(&self) -> bool {
+        self.initial.len() != self.rows.len()
+            || self.rows.iter().any(|row| match &row.source {
+                Source::Existing(key) => {
+                    self.kept_snapshot(row).is_none()
+                        && !self
+                            .original()
+                            .get(key)
+                            .is_some_and(|old| !row.snapshot() && old.write == row.writable())
+                }
+                _ => true,
+            })
+    }
+
+    pub fn discards_edits(&self) -> bool {
+        !self.requesting()
+            && self.initial.snapshots.iter().any(|(name, item)| {
+                item.change().is_some()
+                    && !self.rows.iter().any(|row| {
+                        row.key().ok() == Some(name.as_str()) && self.kept_snapshot(row).is_some()
+                    })
+            })
+    }
+
+    pub fn changes(&self) -> impl Iterator<Item = (&str, &str, &str, Option<CreationMode>)> {
+        self.initial.snapshots.iter().filter_map(|(path, item)| {
+            let change = item.change()?;
+            let (before, mode) = match change.original {
+                Original::Existing { before } => (before.text.as_str(), None),
+                Original::Absent { mode, .. } => ("", Some(*mode)),
+            };
+            Some((path.as_str(), before, change.after, mode))
+        })
+    }
+
+    // The mode belongs only to this review; it is never a model argument.
+    pub fn creation_mode(&mut self, path: &str, choice: CreationMode) {
+        if let Some(Snapshot::Edit {
+            original: Original::Absent { mode, .. },
+            ..
+        }) = Arc::make_mut(&mut self.initial.snapshots).get_mut(path)
+        {
+            *mode = choice;
+        }
+    }
+
+    pub fn install(&self) -> Result<()> {
+        ensure!(
+            self.installing() || !self.edited(),
+            "Apply the access changes first."
+        );
+        let shown = self.initial.revision;
+        let expected = self.request.map(|t| t.install);
+        ensure!(
+            expected.is_none() || expected == Some(Some(shown)),
+            "Edits changed. Request a new review."
+        );
+        ensure!(
+            self.current() && self.family.with_table(|_, t| t.revision == shown)?,
+            "The review changed. Reopen /access."
+        );
+        let changes = self.initial.changes();
+        let helper = admin::Helper::for_install(self.family.desk, &changes)?;
+        let mut doc = self.family.desk.lock()?;
+        let mut table = self.family.table(&doc)?.clone();
+        let mut pending = self.family.desk.pending();
+        let pending_id = pending.get(&self.family.id).map(|p| p.ticket.id.as_u128());
+        let next = table
+            .revision
+            .checked_add(1)
+            .context("Revision exhausted")?;
+        let versions = helper.install(
+            self.family
+                .desk
+                .root
+                .parent()
+                .context("Missing Host profile")?,
+            self.request.map(|ticket| ticket.id.as_u128()),
+            pending_id,
+            shown,
+            table.revision,
+            &changes,
+        )?;
+        let mut paths = Vec::new();
+        for (name, version) in versions {
+            let Some(Snapshot::Edit { original, text }) =
+                Arc::make_mut(&mut table.snapshots).get_mut(&name)
+            else {
+                anyhow::bail!("Reopen Host to check the installation.")
+            };
+            *original = Original::Existing {
+                before: admin::Image {
+                    text: text.clone(),
+                    version,
+                },
+            };
+            paths.push(crate::destination(&name));
+        }
+        table.revision = next;
+        doc.ledger.tables.insert(self.family.id, table);
+        self.family
+            .desk
+            .publish(&doc)
+            .context("Installed. Reopen Host to reset the working copies.")?;
+        if let Some(p) = pending.remove(&self.family.id) {
+            let _ = p.sender.send(Decision::Installed { paths });
+        }
+        Ok(())
+    }
+
+    fn collect(&self) -> Result<admin::Captures> {
+        let mut captures = BTreeMap::new();
+        for admin in [false, true] {
+            let mut targets = BTreeMap::new();
+            for (i, row) in self.rows.iter().enumerate() {
+                if row.admin == admin
+                    && row.snapshot()
+                    && self.kept_snapshot(row).is_none()
+                    && self.check(i).is_ok()
+                {
+                    let identity = row.target.as_ref().ok().map(|b| b.identity.as_str());
+                    targets.insert(row.key()?.to_owned(), (row.access, identity));
+                }
+            }
+            captures.extend(admin::capture(self.family.desk, &targets, admin)?);
+        }
+        Ok(captures)
+    }
+
     pub fn apply(&self, note: &str) -> Result<()> {
+        ensure!(!self.installing(), "Review system changes first.");
+        ensure!(self.current(), "The request changed. Reopen /access.");
         let mut proposed = if self.requesting() {
             ensure!(!self.rows.is_empty(), "Nothing to approve. Undo or deny.");
             self.initial.clone()
@@ -559,9 +898,23 @@ impl Draft {
         let mut granted = Vec::new();
         let mut substituted = Vec::new();
         let mut errors = Vec::new();
+        let mut snapshots = self.collect()?;
         for (index, row) in self.rows.iter().enumerate() {
-            let binding = match self.check(index) {
-                Ok(binding) => binding,
+            let key = row.key()?;
+            let capture = match self.check(index) {
+                Err(issue) => Err(issue),
+                Ok(()) if !row.snapshot() => Ok(None),
+                Ok(()) => match self.kept_snapshot(row) {
+                    Some(old) => Ok(Some(old.clone())),
+                    None => snapshots
+                        .remove(key)
+                        .context("Missing file result")?
+                        .map(Some)
+                        .map_err(Issue::Lookup),
+                },
+            };
+            let captured = match capture {
+                Ok(result) => result,
                 Err(issue) => {
                     let Some(asked) = row.suggestion() else {
                         anyhow::bail!("{}: {}", row.path().display(), issue.operator_message());
@@ -573,26 +926,42 @@ impl Draft {
                     continue;
                 }
             };
-            let key = row.key()?;
-            let grant = Grant {
-                binding: binding.clone(),
-                write: row.write,
-            };
             if self.requesting() {
                 proposed.grants.retain(|_, old| old.path() != row.path());
+                Arc::make_mut(&mut proposed.snapshots).remove(key);
+            }
+            let handle = if let Some(item) = captured {
+                let handle = item.handle(key);
+                Arc::make_mut(&mut proposed.snapshots).insert(key.to_owned(), item);
+                handle
+            } else {
+                let binding = row.target.as_ref().ok().context("Missing binding")?;
+                let grant = Grant {
+                    binding: binding.clone(),
+                    write: row.writable(),
+                };
+                if self.requesting() || self.original().get(key) != Some(&grant) {
+                    validate.push(key);
+                }
                 let handle = grant.handle(key);
+                proposed.grants.insert(key.to_owned(), grant);
+                handle
+            };
+            if self.requesting() {
                 substituted.extend(row.substitution(&handle));
                 granted.push(handle);
             }
-            if self.requesting() || self.original().get(key) != Some(&grant) {
-                validate.push(key);
-            }
-            proposed.grants.insert(key.to_owned(), grant);
         }
-        ensure!(proposed.grants.len() <= 64, "At most 64 paths per family.");
+        ensure!(proposed.len() <= 64, "At most 64 paths per family.");
         ensure!(self.current(), "The request changed. Reopen /access.");
         // Neither a pure revocation nor an error-only reply needs a mount.
-        if !validate.is_empty() {
+        if !validate.is_empty()
+            || proposed.snapshots != self.initial.snapshots
+                && proposed
+                    .snapshots
+                    .values()
+                    .any(|s| s.access() != Access::List)
+        {
             launch::validate_batch(self.family, &proposed, |key| validate.contains(&key))?;
         }
 
@@ -610,7 +979,7 @@ impl Draft {
         )
         .context("File access changed. Reopen /access.")?;
         if !self.requesting() || !granted.is_empty() {
-            let count = proposed.grants.len();
+            let count = proposed.len();
             doc.ledger.tables.insert(self.family.id, proposed);
             self.family.desk.publish(&doc)?;
             for (id, n) in self.family.desk.counts().values_mut() {

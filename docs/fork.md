@@ -702,6 +702,10 @@ or another menu is open, the request waits until the prompt is free.
 - **Space** switches between read-only `[r]` and read/write `[rw]`.
   Requests start read/write unless the agent asks for less. **Del** drops
   a request row; **U** undoes it. Dropping a row never revokes access.
+- **L** shares only a folder's immediate names and types (`[ls]`).
+- **R** switches between your user and root. Root shares a listing or a
+  copy of one UTF-8 file (64 KiB max). **N** stages a new root file at a
+  missing path. The parent directory must exist.
 - **A** skips rows marked **!** and sends the agent each error with the
   path it requested. Use **Del** to omit a row without reporting the error.
   **?** shows the full path and exclusions.
@@ -710,19 +714,30 @@ After the first message, use `/access` without a pending request to manage
 the shared table. **+** takes a desktop path, **Del** revokes it and **A**
 applies the edits.
 
+**Root changes.** Authenticate to share a batch. The agent edits working
+copies and calls `apply_system_changes` to show one diff. Or press **I** in
+`/access`. **Tab** jumps between files. New files start at `root:root 0600`;
+**M** toggles the first visible mode to `0644` or back. **A** and a fresh
+password install the reviewed changes. **D** declines without discarding
+the edits. If any original changed, get new copies. Writes across files are
+not atomic; check the targets after an interrupted install.
+
+Listings and working copies expire when you close the window. Tool results
+and copies already made can remain in history or scratch.
+
 The agent sees each approved path under `/files`, including paths you
 supply or substitute. Sharing `/home/alice/notes/todo` gives it
 `/files/home/alice/notes/todo`, not the rest of `notes`. Old named
 grants keep their private names until you reselect or approve them again.
 Browsing, failed lookups and denials don't disclose new locations.
 
-Interactive grants follow your Unix permissions, including for installed
+Live grants follow your Unix permissions, including for installed
 software. Selecting `/` shares the root filesystem, not a desktop shell.
 The active Host profile stays outside its own view. Fixed desktop
 [jobs](lands.md#daily-use) keep their separate policy and named paths.
 
-- Forks, asides and workers share the live table. Resume and rewind keep
-  it. Unrelated Host chats start empty. Older Host transcripts without
+- Forks, asides and workers share access. Resume and rewind keep live
+  grants. Unrelated Host chats start empty. Older Host transcripts without
   a table stay on disk but cannot resume.
 - A folder covers future files, not nested mounts. Share a mounted folder
   separately. If a file is replaced or its mount changes, select it again.

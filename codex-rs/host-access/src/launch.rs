@@ -1,10 +1,12 @@
 //! Trusted controller → private mount builder → sealed command. An EOF is not consent.
+use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::Stdio;
+use std::sync::Arc;
 
 use anyhow::Context;
 use anyhow::Result;
@@ -18,11 +20,12 @@ use tokio::io::BufReader;
 
 use crate::Binding;
 use crate::Family;
+use crate::Snapshot;
 use crate::Table;
 use crate::law;
 use crate::private_dir;
 
-const BUILDER: &str = include_str!("view.py");
+const BUILDER: &str = concat!(include_str!("objects.py"), include_str!("view.py"));
 const OUTPUT_LIMIT: usize = 64 * 1024;
 
 fn builder(mode: &str) -> Command {
@@ -142,9 +145,9 @@ enum Inspection {
 }
 
 // Only these path-free diagnostics may leave the controller on approval.
-#[derive(serde::Deserialize)]
+#[derive(Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
-enum LookupFailure {
+pub(super) enum LookupFailure {
     InvalidPath,
     Missing,
     NotDirectory,
@@ -156,7 +159,7 @@ enum LookupFailure {
 }
 
 impl LookupFailure {
-    fn message(self) -> &'static str {
+    pub(super) fn message(self) -> &'static str {
         match self {
             Self::InvalidPath => "Enter an absolute path without '..'.",
             Self::Missing => "Not found.",
@@ -170,7 +173,7 @@ impl LookupFailure {
     }
 }
 
-fn probe(paths: &[&Path], scope: &Scope) -> Result<Vec<Result<Binding, &'static str>>> {
+fn probe(paths: &[&Path], scope: &Scope) -> Result<Vec<Result<Binding, LookupFailure>>> {
     if paths.is_empty() {
         return Ok(Vec::new());
     }
@@ -194,12 +197,12 @@ fn probe(paths: &[&Path], scope: &Scope) -> Result<Vec<Result<Binding, &'static 
                 ensure!(binding.path == *path, "Unexpected file binding");
                 Ok(Ok(binding))
             }
-            Inspection::Unavailable(error) => Ok(Err(error.message())),
+            Inspection::Unavailable(error) => Ok(Err(error)),
         })
         .collect()
 }
 
-pub(super) fn lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, &'static str>>> {
+pub(super) fn lookup(root: &Path, paths: &[&Path]) -> Result<Vec<Result<Binding, LookupFailure>>> {
     probe(paths, &Scope::interactive(root)?)
 }
 
@@ -207,13 +210,16 @@ pub(super) fn batch_lookup(
     root: &Path,
     paths: &[&Path],
 ) -> Result<Vec<Result<Binding, &'static str>>> {
-    probe(paths, &Scope::batch(root)?)
+    Ok(probe(paths, &Scope::batch(root)?)?
+        .into_iter()
+        .map(|b| b.map_err(LookupFailure::message))
+        .collect())
 }
 
 fn snapshot(paths: &[&Path], scope: &Scope) -> Result<Vec<Binding>> {
     probe(paths, scope)?
         .into_iter()
-        .map(|b| b.map_err(anyhow::Error::msg))
+        .map(|b| b.map_err(|e| anyhow::Error::msg(e.message())))
         .collect()
 }
 
@@ -270,9 +276,23 @@ struct Entry<'a> {
 #[derive(Serialize)]
 struct Plan<'a> {
     entries: Vec<Entry<'a>>,
+    copies: BTreeMap<&'a str, CopyView<'a>>,
     scope: Scope,
     stage: &'a Path,
     scratch: PathBuf,
+}
+
+#[derive(Serialize)]
+struct CopyView<'a> {
+    text: &'a str,
+    write: bool,
+}
+
+#[derive(serde::Deserialize)]
+struct Finished {
+    output: String,
+    truncated: bool,
+    edits: BTreeMap<String, String>,
 }
 
 fn capture(table: &Table, scope: &Scope) -> Result<Vec<Binding>> {
@@ -339,8 +359,24 @@ fn prepare<'a>(family: Family, table: &'a Table, stage: &'a TempDir) -> Result<P
     }
     let scratch = root.join("scratch").join(family.id.to_string());
     private_dir(&scratch)?;
+    let copies = table
+        .snapshots
+        .iter()
+        .filter_map(|(path, item)| {
+            let copy = match item {
+                Snapshot::Listing { .. } => return None,
+                Snapshot::Read(original) => CopyView {
+                    text: &original.text,
+                    write: false,
+                },
+                Snapshot::Edit { text, .. } => CopyView { text, write: true },
+            };
+            Some((path.as_str(), copy))
+        })
+        .collect();
     Ok(Plan {
         entries,
+        copies,
         scope,
         stage: stage.path(),
         scratch,
@@ -381,6 +417,22 @@ pub enum Action {
     Save(Save),
 }
 
+/// Path-free failures safe to report without exposing the controller's errors.
+#[derive(Debug)]
+pub enum CopyFailure {
+    Invalid,
+    Conflict,
+}
+
+impl std::fmt::Display for CopyFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Invalid => "Working copies not saved. Keep files readable and within 64 KiB of UTF-8 text without NUL.",
+            Self::Conflict => "Could not publish edits. Check list_access and read the working copies again.",
+        })
+    }
+}
+
 impl Family {
     #[cfg(test)]
     pub(super) async fn execute(self, command: String) -> Result<Outcome> {
@@ -389,10 +441,8 @@ impl Family {
 
     fn jobs(
         self,
-    ) -> std::sync::MutexGuard<
-        'static,
-        std::collections::BTreeMap<uuid::Uuid, tokio::sync::broadcast::Sender<()>>,
-    > {
+    ) -> std::sync::MutexGuard<'static, BTreeMap<uuid::Uuid, tokio::sync::broadcast::Sender<()>>>
+    {
         self.desk
             .jobs
             .lock()
@@ -427,12 +477,40 @@ impl Family {
         }
     }
 
+    fn save_edits(self, revision: u64, edits: BTreeMap<String, String>) -> Result<()> {
+        let mut doc = self.desk.lock()?;
+        let mut table = self.table(&doc)?.clone();
+        let edits = law::release(
+            self.id.as_u128(),
+            doc.ledger.members[&self.thread].as_u128(),
+            revision,
+            table.revision,
+            edits,
+        )
+        .context("Working copies changed. Read them again.")?;
+        for (name, edited) in edits {
+            ensure!(
+                edited.len() <= 65536 && !edited.contains('\0'),
+                "Invalid working copy"
+            );
+            let Some(Snapshot::Edit { text, .. }) =
+                Arc::make_mut(&mut table.snapshots).get_mut(&name)
+            else {
+                anyhow::bail!("No approved working copy");
+            };
+            *text = edited;
+        }
+        table.revision = revision.checked_add(1).context("Revision exhausted")?;
+        doc.ledger.tables.insert(self.id, table);
+        self.desk.publish(&doc)
+    }
+
     async fn dispatch(self, action: Action) -> Result<Outcome> {
         let body = serde_json::to_vec(&action)?;
         ensure!(body.len() <= 96 * 1024, "Action exceeds 96 KiB");
         let table = self.with_table(|_, table| table.clone())?;
         let stage = TempDir::new_in(&self.desk.root)?;
-        let (stage, table, mut packet, bindings, scope) =
+        let (_stage, table, mut packet, bindings, scope) =
             tokio::task::spawn_blocking(move || -> Result<_> {
                 let plan = prepare(self, &table, &stage)?;
                 let packet = serde_json::to_vec(&plan)?;
@@ -458,8 +536,12 @@ impl Family {
         ensure!(ready == "ready\n", "Could not verify Host file view.");
         // The isolated builder has finished. Recheck the original objects in
         // the operator namespace; the new mount namespace has different IDs.
-        drop(stage);
+        // Hold the mountpoint until the builder collects any private edits.
         let revision = table.revision;
+        let has_copies = table
+            .snapshots
+            .values()
+            .any(|s| !matches!(s, Snapshot::Listing { .. }));
         let latest = tokio::task::spawn_blocking(move || capture(&table, &scope)).await??;
         ensure!(latest == bindings, "Host mounts changed during preparation");
         let payload = self
@@ -477,6 +559,22 @@ impl Family {
         commit.push(b'\n');
         stdin.write_all(&commit).await?;
         drop(stdin);
+        if has_copies {
+            let mut wire = Vec::new();
+            stdout.read_to_end(&mut wire).await?;
+            let status = proc.wait().await?;
+            let finished: Finished = serde_json::from_slice(&wire).context(CopyFailure::Invalid)?;
+            if !finished.edits.is_empty() {
+                tokio::task::spawn_blocking(move || self.save_edits(revision, finished.edits))
+                    .await?
+                    .context(CopyFailure::Conflict)?;
+            }
+            return Ok(Outcome {
+                output: finished.output,
+                exit_code: status.code(),
+                truncated: finished.truncated,
+            });
+        }
         let mut out = Vec::new();
         let mut buf = [0_u8; 8192];
         let mut truncated = false;

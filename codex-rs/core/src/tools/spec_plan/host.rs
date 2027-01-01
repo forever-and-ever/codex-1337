@@ -84,6 +84,7 @@ pub(super) fn router(
         for tool in [
             FileTool::List,
             FileTool::Request,
+            FileTool::Install,
             FileTool::Exec,
             FileTool::Read,
             FileTool::Save,
@@ -106,6 +107,7 @@ pub(super) fn router(
 enum FileTool {
     List,
     Request,
+    Install,
     Exec,
     Read,
     Save,
@@ -167,6 +169,7 @@ impl FileTool {
         match self {
             Self::List => "list_access",
             Self::Request => "request_file_access",
+            Self::Install => "apply_system_changes",
             Self::Exec => "host_exec",
             Self::Read => "read_file",
             Self::Save => "save_file",
@@ -189,11 +192,22 @@ impl FileTool {
                     .map(|files| json!(files))
                     .map_err(|_| fault("File table unavailable."));
             }
-            Self::Request => {
-                let request: Request = serde_json::from_str(arguments)
-                    .map_err(|_| fault("Each item needs a desktop path and reason. Ask in chat if the path is unknown."))?;
-                let reply = family.request(request.paths)
-                    .map_err(|_| fault("Request pending or invalid. Give 1–16 distinct absolute desktop paths with reasons. Ask in chat if unknown."))?;
+            Self::Request | Self::Install => {
+                let reply = if matches!(self, Self::Install) {
+                    if !serde_json::from_str::<serde_json::Map<String, Value>>(arguments)
+                        .is_ok_and(|obj| obj.is_empty())
+                    {
+                        return Err(fault("apply_system_changes takes no arguments."));
+                    }
+                    family
+                        .request_install()
+                        .map_err(|_| fault("No staged changes, or a review is already pending."))?
+                } else {
+                    let request: Request = serde_json::from_str(arguments)
+                        .map_err(|_| fault("Each item needs a desktop path and reason. Ask in chat if the path is unknown."))?;
+                    family.request(request.paths)
+                        .map_err(|_| fault("Request pending or invalid. Give 1–16 distinct absolute desktop paths with reasons. Ask in chat if unknown."))?
+                };
                 return reply
                     .answer()
                     .await
@@ -207,15 +221,17 @@ impl FileTool {
             Self::Read => Action::Read(serde_json::from_str(arguments).map_err(|_| parse())?),
             Self::Save => Action::Save(serde_json::from_str(arguments).map_err(|_| parse())?),
             Self::Exec => Action::Exec(serde_json::from_str(arguments).map_err(|_| parse())?),
-            Self::List | Self::Request => return Err(parse()),
+            Self::List | Self::Request | Self::Install => return Err(parse()),
         };
         let outcome = tokio::time::timeout(Duration::from_secs(120), family.run(action))
             .await.map_err(|_| fault("Host action exceeded two minutes."))?
-            .map_err(|_| fault(if codex_host_access::batch().is_some() {
-                "Cannot prepare the fixed file view. Check the granted paths and mounts."
+            .map_err(|error| if let Some(failure) = error.downcast_ref::<codex_host_access::CopyFailure>() {
+                fault(&failure.to_string())
+            } else if codex_host_access::batch().is_some() {
+                fault("Cannot prepare the fixed file view. Check the granted paths and mounts.")
             } else {
-                "Cannot prepare this view. Ask the user to check /access for changed files or mounts."
-            }))?;
+                fault("Cannot prepare this view. Ask the user to check /access for changed files or mounts.")
+            })?;
         Ok(json!(outcome))
     }
 }
@@ -251,6 +267,11 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                 ]),
                 vec!["path".into(), "text".into()],
             ),
+            Self::Install => (
+                "Submit all staged root file edits together for diff review and authentication. Only an installed result means the originals changed.",
+                BTreeMap::new(),
+                vec![],
+            ),
             Self::Request => {
                 let row = JsonSchema::object(
                     BTreeMap::from([
@@ -265,9 +286,15 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                             )),
                         ),
                         (
-                            "read_only".into(),
+                            "access".into(),
+                            JsonSchema::string_enum(vec![json!("ls"),json!("r"),json!("rw"),json!("create")], Some(
+                                "ls: immediate names and types only (no mount); r: read; rw: edit (default); create: stage a new file in an existing directory (requires admin).".into(),
+                            )),
+                        ),
+                        (
+                            "admin".into(),
                             JsonSchema::boolean(Some(
-                                "Request read-only instead of read/write".into(),
+                                "Snapshot as root. ls for directories; r/rw for existing text files; create for a new one. UTF-8, 64 KiB max. Review staged edits with apply_system_changes.".into(),
                             )),
                         ),
                     ]),
@@ -275,7 +302,7 @@ impl ToolExecutor<ToolInvocation> for FileTool {
                     Some(false.into()),
                 );
                 (
-                    "Request 1–16 desktop paths. Returns approved or denied, any note, grants under /files, substitutions and per-path errors. Approval can return only errors. Use list_access for all grants.",
+                    "Request 1–16 desktop paths. Returns the decision, note, grants under /files or listing entries, substitutions and per-path errors. Snapshots last for this Host window. Use list_access for current grants.",
                     BTreeMap::from([("paths".into(), JsonSchema::array(row, None))]),
                     vec!["paths".into()],
                 )

@@ -14,7 +14,8 @@ use ratatui::widgets::WidgetRef;
 use super::Action;
 use super::Editor;
 use super::Page;
-use super::picker::mode;
+use super::review::Review;
+use super::review::Row as DiffRow;
 use crate::bottom_pane::TextArea;
 use crate::footer_hint::shortcut;
 use crate::footer_hint::wrap_hint_rows;
@@ -27,6 +28,7 @@ use crate::style::secondary_text_style;
 use crate::style::selection_style;
 use crate::style::status_style;
 use crate::text_formatting::center_truncate_path;
+use crate::warpaint::Figure;
 
 fn cells(n: usize) -> u16 {
     u16::try_from(n).unwrap_or(u16::MAX)
@@ -111,7 +113,8 @@ impl Canvas<'_> {
     fn row(&mut self, y: u16, i: usize, row: &Row, selected: bool, invalid: bool) {
         let w = self.inner.width;
         let path = target(row);
-        let width = w.saturating_sub(if invalid { 12 } else { 10 });
+        let mode_x = w - if row.admin { 13 } else { 7 };
+        let width = mode_x - if invalid { 5 } else { 3 };
         let label = center_truncate_path(&path, width.into());
         let prefix = if selected { "› " } else { "  " };
         let cell = self.rect(y, 0, width + 2);
@@ -124,14 +127,24 @@ impl Canvas<'_> {
         if invalid {
             Line::from("!")
                 .style(status_style(StatusTone::Attention))
-                .render(self.rect(y, w - 9, 1), self.buf);
+                .render(self.rect(y, mode_x - 2, 1), self.buf);
         }
         self.button(
             y,
-            w - 7,
-            Line::from(mode(row.writable())).style(accent_style()),
+            mode_x,
+            Line::from(row.access.label()).style(accent_style()),
             Action::Toggle(i),
         );
+        if row.admin {
+            self.button(
+                y,
+                w - 7,
+                Line::from("root")
+                    .style(status_style(StatusTone::Attention))
+                    .bold(),
+                Action::Admin(i),
+            );
+        }
         self.button(
             y,
             w - 2,
@@ -158,6 +171,105 @@ impl Canvas<'_> {
                 cell.width.into(),
             )
             .render(cell, self.buf);
+        }
+    }
+
+    fn review(&mut self, review: &Review, request: bool, pending: bool, error: Option<&str>) {
+        let w = self.inner.width;
+        let end = self.inner.height - 1;
+        self.line(0, "Review root changes".bold());
+        let footer = end - 1;
+        let mut bottom = footer;
+        if let Some(error) = error {
+            for line in wrapped(error, w)
+                .into_iter()
+                .rev()
+                .take(usize::from(footer.saturating_sub(2)))
+            {
+                bottom -= 1;
+                self.line(
+                    bottom,
+                    Line::from(line).style(status_style(StatusTone::Attention)),
+                );
+            }
+        }
+        let layout = review.layout(w);
+        let count = layout.rows.len();
+        let size = usize::from(bottom - 1);
+        self.hits.max_scroll = count.saturating_sub(1);
+        self.hits.page = i16::try_from(size).unwrap_or(i16::MAX);
+        let offset = review.offset.min(self.hits.max_scroll);
+        if count > size && w >= 40 {
+            let mark = format!("{}/{count}", offset + 1);
+            let x = w.saturating_sub(cells(mark.len()));
+            Line::from(mark)
+                .style(secondary_text_style())
+                .render(self.rect(0, x, w - x), self.buf);
+        }
+        let mut first = true;
+        for (y, row) in (1..bottom).zip(layout.rows.iter().skip(offset)) {
+            let text = review.text(row);
+            let line = match row {
+                DiffRow::Path(..) => Line::from(text.to_owned()).style(accent_style()).bold(),
+                DiffRow::Mode(i) => {
+                    if let Some(mode) = review.files[*i].mode {
+                        let key = if first { "M " } else { "  " };
+                        let label = format!("{key}root:root {}", mode.label());
+                        self.button(
+                            y,
+                            0,
+                            Line::from(label).style(status_style(StatusTone::Attention)),
+                            Action::Mode(*i),
+                        );
+                        first = false;
+                    }
+                    continue;
+                }
+                DiffRow::Diff(..) => {
+                    let line = Line::from(text.to_owned());
+                    if text.starts_with('+') {
+                        line.fg(Figure::Added.color())
+                    } else if text.starts_with('-') {
+                        line.fg(Figure::Removed.color())
+                    } else {
+                        line.style(secondary_text_style())
+                    }
+                }
+            };
+            self.line(y, line);
+        }
+        if pending {
+            self.line(end, "Confirm on desktop…".bold());
+            return;
+        }
+        let mut x = 0;
+        let n = review.files.len();
+        if n == 0 {
+            self.line(1, "No staged edits");
+        } else {
+            let label = if n > 1 {
+                format!("Install all {n}")
+            } else {
+                "Install".into()
+            };
+            x = self.button(
+                footer,
+                0,
+                decision("A", &label, w < 45).style(accent_style()).bold(),
+                Action::Install,
+            );
+        }
+        if request {
+            self.button(footer, x, decision("D", "Deny", w < 45), Action::Deny);
+        }
+        let x = self.button(
+            end,
+            0,
+            shortcut("Esc", if request { "Later" } else { "Back" }),
+            Action::Back,
+        );
+        if n > 1 {
+            self.button(end, x, shortcut("Tab", "Next file"), Action::Next);
         }
     }
 
@@ -263,17 +375,28 @@ fn wrapped(text: &str, width: u16) -> Vec<String> {
 impl Editor {
     fn hints(&self, width: u16, request: bool) -> Vec<Line<'static>> {
         match self.page {
-            Page::List => hints(
-                width,
-                &[
-                    ("↑↓", "Move"),
-                    ("Enter", "Path"),
-                    ("Space", "r/rw"),
+            Page::List => {
+                let mut keys = vec![("↑↓", "Move"), ("Enter", "Path"), ("Space", "r/rw")];
+                if let Some(row) = self
+                    .draft
+                    .as_ref()
+                    .and_then(|d| d.rows().get(self.selected))
+                {
+                    if row.tree() || !row.resolved() {
+                        keys.push(("L", "List"));
+                    }
+                    if row.can_create() {
+                        keys.push(("N", "New root file"));
+                    }
+                    keys.push(("R", if row.admin { "User" } else { "Root" }));
+                }
+                keys.extend([
                     ("Del", "Remove"),
                     ("U", "Undo"),
                     ("Esc", if request { "Later" } else { "Cancel" }),
-                ],
-            ),
+                ]);
+                hints(width, &keys)
+            }
             Page::Note => hints(width, &[("Enter", "Done"), ("Esc", "Back")]),
             _ => Vec::new(),
         }
@@ -285,7 +408,11 @@ impl Editor {
         let issue = draft.issue(self.selected);
         if let Some(row) = row {
             if Line::from(target(row)).width()
-                > usize::from(width.saturating_sub(if issue.is_some() { 12 } else { 10 }))
+                > usize::from(
+                    width
+                        .saturating_sub(if issue.is_some() { 12 } else { 10 })
+                        .saturating_sub(if row.admin { 6 } else { 0 }),
+                )
             {
                 let full = wrapped(&target(row), width);
                 if full.len() <= 3 {
@@ -294,11 +421,14 @@ impl Editor {
                     lines.push(shortcut("?", "Full path"));
                 }
             }
-            if let Some(old) = draft.existing(row)
-                && (draft.requesting() || old.writable() != row.writable())
-            {
+            if let Some(old) = draft.previous(row) {
+                lines.push(Line::from(format!("Currently {old}")).style(secondary_text_style()));
+            }
+            if row.access == codex_host_access::Access::List {
+                lines.push(Line::from("Names and types only").style(secondary_text_style()));
+            } else if row.admin && row.access != codex_host_access::Access::Read {
                 lines.push(
-                    Line::from(format!("Currently {}", mode(old.writable())))
+                    Line::from("Working copy · review before install")
                         .style(secondary_text_style()),
                 );
             }
@@ -314,6 +444,12 @@ impl Editor {
                         .style(secondary_text_style()),
                 );
             }
+        }
+        if draft.discards_edits() {
+            lines.push(
+                Line::from("Apply discards edits to removed copies.")
+                    .style(status_style(StatusTone::Attention)),
+            );
         }
         if let Some(path) = draft.retained() {
             lines.push(
@@ -368,9 +504,23 @@ impl Editor {
         }
         end -= 1;
         if self.pending.is_some() {
-            canvas.line(end, "Checking files…".bold());
+            let msg = if self
+                .pending
+                .as_ref()
+                .is_some_and(|job| job.kind == super::WorkKind::Commit)
+                && rows.iter().any(|r| r.admin)
+            {
+                "Confirm on desktop…"
+            } else {
+                "Checking files…"
+            };
+            canvas.line(end, msg.bold());
         } else {
             canvas.actions(end, draft);
+        }
+        if !request && draft.changes().next().is_some() && end > start + 1 {
+            end -= 1;
+            canvas.button(end, 0, shortcut("I", "Review root changes"), Action::Review);
         }
         let info = self.context(w, draft);
         let spare = end.saturating_sub(
@@ -412,6 +562,12 @@ impl Editor {
         let h = canvas.inner.height;
         match &self.page {
             Page::List | Page::Note => self.list(canvas, draft),
+            Page::Review(review) => canvas.review(
+                review,
+                draft.installing(),
+                self.pending.is_some(),
+                self.error.as_deref(),
+            ),
             Page::Path(location) => {
                 canvas.line(0, "Desktop path".bold());
                 canvas.input(2, 0, &location.input);
@@ -498,6 +654,7 @@ impl Renderable for Editor {
             }
             Page::Path(_) => 6 + self.error.as_ref().map_or(0, |e| wrapped(e, w).len()),
             Page::Browse(_, picker) => picker.items_len().clamp(3, 9) + 5,
+            Page::Review(_) => 19,
             Page::Details { .. } => 12,
         };
         cells(height.min(20) + 2)

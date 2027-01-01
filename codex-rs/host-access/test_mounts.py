@@ -9,7 +9,8 @@ from contextlib import ExitStack
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-BUILDER = Path(__file__).with_name("src").joinpath("view.py").read_text()
+SOURCE = Path(__file__).with_name("src")
+BUILDER = (SOURCE / "objects.py").read_text() + (SOURCE / "view.py").read_text()
 COMMAND = """set -e
 cat /files/tree/ordinary
 cat /files/tree/file

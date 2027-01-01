@@ -87,6 +87,8 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             call("writable", "list_access", json!({})),
             call("after", "host_exec", probe.clone()),
             call("write", "save_file", save.clone()),
+            call("empty-install", "apply_system_changes", json!({})),
+            call("supplied-install", "apply_system_changes", json!({"changes":[]})),
             sse(vec![ev_response_created("d"), ev_assistant_message("summary", "The service exits unsuccessfully."), ev_completed("d")]),
             sse(vec![ev_response_created("e"), ev_completed("e")]),
             sse(vec![ev_response_created("refresh"), ev_assistant_message("digest","Summary of approved service."), ev_completed("refresh")]),
@@ -143,7 +145,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         wait_for_event(&resumed.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
         resumed.codex.shutdown_and_wait().await?;
         let requests = batch.requests();
-        assert_eq!(requests.len(), 17);
+        assert_eq!(requests.len(), 19);
         let output = |id: &str| {
             batch
                 .function_call_output_text(id)
@@ -152,6 +154,8 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         let result =
             |id: &str| -> Result<serde_json::Value> { Ok(serde_json::from_str(&output(id)?)?) };
         let granted = json!([{"path":shown,"tree":false,"write":true}]);
+        assert!(output("empty-install")?.contains("No staged changes"));
+        assert!(output("supplied-install")?.contains("takes no arguments"));
         assert_eq!(result("original")?["output"], "False\n");
         assert_eq!(result("upgrade")?["granted"], granted);
         assert_eq!(result("approved")?, granted);
@@ -194,6 +198,12 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             let item = &spec["parameters"]["properties"]["paths"]["items"];
             assert_eq!(item["required"], json!(["path", "reason"]));
             assert!(item["properties"].get("alias").is_none());
+            assert_eq!(
+                item["properties"]["access"]["enum"],
+                json!(["ls", "r", "rw", "create"])
+            );
+            assert_eq!(item["properties"]["admin"]["type"], "boolean");
+            assert!(names.contains(&"apply_system_changes"));
             assert!(names.contains(&"host_exec"));
             assert!(!names.iter().any(|&n| matches!(
                 n,
