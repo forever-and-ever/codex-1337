@@ -1,5 +1,7 @@
 //! Closed registry: never build the desktop-capable plan and then try to
-//! subtract things from it. Only the file family can hand an action to Linux.
+//! subtract things from it. Operator adds a separately authorized, direct route.
+mod operator;
+
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -52,6 +54,7 @@ pub(super) fn router(
             }
         }
     } else if enabled {
+        operator::register(&mut registry, turn);
         let features = turn.config.features.get();
         registry.add(super::WorkStatusHandler);
         registry.add(super::CurrentTimeHandler);

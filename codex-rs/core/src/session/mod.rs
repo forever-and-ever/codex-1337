@@ -1207,6 +1207,8 @@ impl Session {
         }
         let storage_originator = AuthStorageOriginator::from_client_name(&originator);
         let root_capabilities_restricted = session_source.is_non_root_agent()
+            || (codex_install_context::host_session::operator().is_some()
+                && !matches!(thread_source.as_ref(), Some(ThreadSource::User)))
             || thread_extension_init
                 .get::<RestrictRootCapabilities>()
                 .is_some();

@@ -73,7 +73,7 @@ impl ChatWidget {
             && self.bottom_pane.active_view_id() != Some(VIEW)
             && self.bottom_pane.file_wait.is_some();
         let hint = if waiting { " /access" } else { "" };
-        format!(" HOST {count} {unit}{hint} ")
+        format!("{}{count} {unit}{hint} ", crate::host_session::badge())
     }
 
     pub(crate) fn open_access(&mut self) {

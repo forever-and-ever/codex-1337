@@ -338,6 +338,14 @@ The fork owns the [verified decisions](../proofs/README.md#what-the-proofs-cover
 - Tripwire: `denied_child_permissions_require_fresh_approval` runs a real patch against a disposable file after a client omits a read-only child. See also the [grant proofs](../proofs/README.md).
 - Pressure: access precedence resolves conflicts at the same path. It is not the order of authority for intersection.
 
+### operator-session
+
+- Telos: administer a machine without making every file request a desktop command.
+- Holds: only an explicit, freshly authenticated Operator launch adds administrative tools. Ordinary file calls keep the Host view. There is no fallback between executors. A privileged request displays its own command and needs its own decision.
+- Owners: `codex-rs/install-context/src/host_session.rs`, `codex-rs/cli/src/host_session.rs`, `codex-rs/core/src/tools/spec_plan/host/operator.rs`.
+- Tripwire: the same disposable controller must distinguish denial, Host and Operator, including an attempted call from a side chat.
+- Evidence: [Operator](../semantics.md#operator).
+
 ### host-file-view
 
 - Telos: ask a model to work on selected desktop files without making the desktop its workspace.

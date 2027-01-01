@@ -376,11 +376,20 @@ def batch(arguments: list[str]) -> int:
 def launch(arguments: list[str]) -> int:
     if arguments[:1] == ["exec"]:
         return batch(arguments[1:])
-    if arguments[:1] == ["--host"]:
-        # Host is never a row in Agents. No login, configuration or inherited
-        # current directory from the land selected in another terminal.
+    if arguments and arguments[0] in ("--host", "--operator"):
+        # A resume must not promote a Host transcript into an Operator session.
         os.chdir(HOME)
-        os.environ["CODEX_HOME"] = str(HOME / ".local/state/codex-lands/host")
+        profile = HOME / ".local/state/codex-lands" / arguments[0][2:]
+        if arguments[0] == "--operator":
+            profile.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if (
+                profile.resolve(strict=True) != profile
+                or profile.stat().st_uid != os.getuid()
+                or profile.stat().st_mode & 0o077
+            ):
+                raise SystemExit("Operator needs a private profile directory.")
+            os.environ["CODEX_SQLITE_HOME"] = str(profile)
+        os.environ["CODEX_HOME"] = str(profile)
         os.execv(PACKAGE / "bin/codex", ["codex", *arguments])
     if arguments in (["--version"], ["-V"], ["login"], ["login", "status"], ["logout"]):
         os.chdir(HOME)

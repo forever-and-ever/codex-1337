@@ -72,6 +72,10 @@ files shared. [Approve desktop paths](fork.md#desktop-access) in place or use
 Host can use ChatGPT and OpenRouter where enrolled. It never appears in
 the shared roster.
 
+For [Operator](fork.md#operator), use `codex --operator`. Give this mode
+only work you trust with your entire desktop account. It can run commands
+outside `/access`, including SSH, and request local sudo.
+
 For a one-shot desktop job, use `codex exec run`. It uses Host's ChatGPT
 login without opening a chat or choosing a land. Text and
 [public search](fork.md#provider-data) jobs need no password. Both can

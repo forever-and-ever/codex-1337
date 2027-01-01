@@ -153,9 +153,8 @@ struct MultitoolCli {
     #[clap(flatten)]
     interactive: TuiCli,
 
-    /// Authenticate one private local desktop session (new or resume).
-    #[arg(long)]
-    host: bool,
+    #[clap(flatten)]
+    desktop: host_session::Desktop,
 
     #[clap(subcommand)]
     subcommand: Option<Subcommand>,
@@ -1009,7 +1008,7 @@ async fn dispatch_cli(
         return Ok(None);
     }
     let MultitoolCli {
-        host: _,
+        desktop: _,
         config_overrides: mut root_config_overrides,
         feature_toggles: _,
         remote,
@@ -2662,7 +2661,7 @@ mod tests {
     fn finalize_resume_from_args(args: &[&str]) -> TuiCli {
         let cli = MultitoolCli::try_parse_from(args).expect("parse");
         let MultitoolCli {
-            host: _,
+            desktop: _,
             interactive,
             config_overrides: root_overrides,
             subcommand,
@@ -2695,7 +2694,7 @@ mod tests {
     fn finalize_fork_from_args(args: &[&str]) -> TuiCli {
         let cli = MultitoolCli::try_parse_from(args).expect("parse");
         let MultitoolCli {
-            host: _,
+            desktop: _,
             interactive,
             config_overrides: root_overrides,
             subcommand,
@@ -2735,7 +2734,7 @@ mod tests {
     fn finalize_archive_from_args(args: &[&str]) -> (String, TuiCli, InteractiveRemoteOptions) {
         let cli = MultitoolCli::try_parse_from(args).expect("parse");
         let MultitoolCli {
-            host: _,
+            desktop: _,
             interactive,
             config_overrides: root_overrides,
             subcommand,

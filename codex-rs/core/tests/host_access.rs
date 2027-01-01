@@ -1,5 +1,8 @@
 //! Run alone: opening a governed ledger is irreversible for this process.
-//! No operator authentication or real provider needed.
+//! Authentication uses only disposable helpers. Providers are synthetic.
+
+#[path = "host_access/operator.rs"]
+mod operator;
 use codex_protocol::models::PermissionProfile;
 use codex_protocol::protocol::EventMsg;
 use codex_protocol::protocol::Op;
@@ -194,7 +197,13 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             assert!(names.contains(&"host_exec"));
             assert!(!names.iter().any(|&n| matches!(
                 n,
-                "exec" | "exec_command" | "shell" | "apply_patch" | "view_image"
+                "exec"
+                    | "exec_command"
+                    | "shell"
+                    | "apply_patch"
+                    | "view_image"
+                    | "operator_exec"
+                    | "operator_sudo"
             )));
         }
         assert!(

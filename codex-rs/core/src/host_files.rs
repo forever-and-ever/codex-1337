@@ -45,9 +45,9 @@ pub(crate) fn configured(mut config: Config) -> Config {
                 "Use list_access for the fixed /files/<alias> grants. /work is disposable. Commands run offline.".into(),
             ),
             None => Some(
-                "Host: /work is private family scratch. Desktop grants mirror absolute paths under /files. \
+                "/work is private family scratch. Desktop grants mirror absolute paths under /files. \
                  Use list_access for current paths. Request exact desktop paths together; ask in chat if unknown. \
-                 Commands have no desktop, network or service manager.".into(),
+                 host_exec has no desktop, network or service manager.".into(),
             ),
         };
         config.compact_prompt = None;

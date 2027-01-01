@@ -1359,8 +1359,8 @@ fn matches_window_label(window: &RateLimitWindowDisplay, label: &str) -> bool {
 }
 
 pub(super) fn permissions_display(permissions: &ConfirmedPermissions) -> String {
-    if codex_install_context::host_session::active() {
-        return "Host · /access".to_string();
+    if let Some(label) = crate::host_session::permissions() {
+        return label.to_string();
     }
     if permissions
         .active

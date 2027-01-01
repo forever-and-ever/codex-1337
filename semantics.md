@@ -23,6 +23,33 @@ operator authentication. It must identify itself throughout. Authentication
 authorizes the controller, not ambient desktop access by a model. An
 approved external command is a separate decision with its own result.
 
+### Operator
+
+Only a fresh, explicit Operator launch on the production desktop admits
+desktop administration. A resume needs the same authentication as a new
+window. Identify the mode for the life of the terminal. A saved thread,
+profile, environment variable, grant or command result cannot enable it.
+Keep its history, scratch and file tables separate from Host and Lands.
+
+Operator uses Host's provider envelope, input rules and ordinary file
+tools unchanged. A failed file operation never retries as a desktop
+command. Only a direct administrative call from a user chat in the
+authenticated Operator window may use the login account outside the
+file view. Never delegate this route to an aside, worker, internal
+review, batch or nested tool. Mandatory restrictions still apply.
+
+A desktop command receives the chosen arguments, not the controller's
+stdin or provider environment. It runs as the login user with ordinary
+network and device access. A local administrator request instead needs
+fresh graphical approval of that exact argument vector. Neither the
+launch password nor a previous decision authorizes a privileged command.
+Do not collect passwords, silently retry or promote a failed command.
+
+This distinction prevents accidental disclosure through ordinary tools;
+there is no confinement claim for Operator. Desktop actions can reach
+the user's files, devices, services and remote accounts. Their output
+enters the chat. Remote authority follows the destination's rules.
+
 ### Host batch
 
 One desktop run owns one ephemeral ChatGPT thread. It cannot resume,

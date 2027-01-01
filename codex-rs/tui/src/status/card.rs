@@ -708,8 +708,8 @@ fn status_permissions_label(
     approval: &str,
     workspace_root_suffix: Option<&str>,
 ) -> String {
-    if codex_install_context::host_session::active() {
-        return "Host · /access".to_string();
+    if let Some(label) = crate::host_session::permissions() {
+        return label.to_string();
     }
     let active_id = active_permission_profile.map(|active| active.id.as_str());
     match active_id {

@@ -6,6 +6,7 @@ use std::process::Command;
 
 use clap::Parser;
 use codex_install_context::Channel;
+use codex_install_context::host_session::Mode;
 
 use crate::InteractiveRemoteOptions;
 use crate::MultitoolCli;
@@ -14,41 +15,73 @@ use crate::TuiCli;
 
 const GRANTS: &str = "/run/codex-land-grants/host/current";
 
-pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
-    if !cli.host {
-        return Ok(ControlFlow::Continue(()));
+#[derive(clap::Args, Debug)]
+pub(super) struct Desktop {
+    /// Authenticate a private session confined to approved files.
+    #[arg(long, conflicts_with = "operator")]
+    host: bool,
+    /// Trust this session to administer the desktop as your login user.
+    #[arg(long)]
+    operator: bool,
+}
+
+impl Desktop {
+    pub(super) fn mode(&self) -> Option<Mode> {
+        if self.operator {
+            Some(Mode::Operator)
+        } else {
+            self.host.then_some(Mode::Host)
+        }
     }
+}
+
+pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
+    let Some(mode) = cli.desktop.mode() else {
+        return Ok(ControlFlow::Continue(()));
+    };
+    let (flag, unit) = match mode {
+        Mode::Host => ("--host", "codex-host-"),
+        Mode::Operator => ("--operator", "codex-operator-"),
+    };
     check(&cli.interactive, &cli.remote)?;
     match &cli.subcommand {
         None => {}
         Some(Subcommand::Resume(resume)) => check(&resume.config_overrides, &resume.remote)?,
-        _ => anyhow::bail!("Use codex --host or codex --host resume [SESSION_ID]."),
+        _ => anyhow::bail!("Use codex {flag} or codex {flag} resume [SESSION_ID]."),
+    }
+    let channel = Channel::desktop(&std::env::current_exe()?)?;
+    if mode == Mode::Operator {
+        anyhow::ensure!(
+            channel == Some(Channel::Production),
+            "Use the installed production desktop for Operator."
+        );
     }
     anyhow::ensure!(
-        Channel::desktop(&std::env::current_exe()?)? != Some(Channel::Staging)
+        channel != Some(Channel::Staging)
             && std::io::stdin().is_terminal()
             && std::io::stdout().is_terminal()
             && std::io::stderr().is_terminal()
             && std::fs::read_to_string("/proc/self/status")?
                 .lines()
                 .any(|line| line == "NoNewPrivs:\t0"),
-        "Start --host in your own Linux terminal."
+        "Start {flag} in your own Linux terminal."
     );
     // A unit name selects lifecycle management only. It never authenticates a user.
     let in_unit = std::fs::read_to_string("/proc/self/cgroup")?
         .lines()
         .any(|line| {
             line.starts_with("0::")
-                && line.rsplit('/').next().is_some_and(|unit| {
-                    unit.starts_with("codex-host-") && unit.ends_with(".service")
-                })
+                && line
+                    .rsplit('/')
+                    .next()
+                    .is_some_and(|name| name.starts_with(unit) && name.ends_with(".service"))
         });
     if !in_unit {
         let mut service = Command::new("/usr/bin/systemd-run");
         if std::env::var_os("SSH_CONNECTION").is_some() {
             anyhow::ensure!(
                 std::env::var_os("DISPLAY").is_some_and(|value| !value.is_empty()),
-                "Reconnect with X11 forwarding to approve a HOST session over SSH."
+                "Reconnect with X11 forwarding to approve {flag} over SSH."
             );
             service.args(["--setenv=DISPLAY", "--setenv=SSH_CONNECTION"]);
             for name in ["XAUTHORITY", "SSH_TTY"] {
@@ -56,6 +89,9 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
                     service.arg(format!("--setenv={name}"));
                 }
             }
+        }
+        if mode == Mode::Operator {
+            service.arg("--setenv=CODEX_SQLITE_HOME");
         }
         if std::env::var_os("CODEX_HOME").is_some() {
             service.arg("--setenv=CODEX_HOME");
@@ -72,21 +108,22 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
                 "--property=KillMode=control-group",
                 "--property=TimeoutStopSec=5s",
             ])
-            .arg(format!("--unit=codex-host-{}", std::process::id()))
+            .arg(format!("--unit={unit}{}", std::process::id()))
             .arg("--")
             .arg(std::env::current_exe()?)
             .args(std::env::args_os().skip(1))
             .status()?;
-        anyhow::ensure!(status.success(), "HOST session ended with {status}");
+        anyhow::ensure!(status.success(), "{flag} session ended with {status}");
         return Ok(ControlFlow::Break(()));
     }
-    codex_http_client::disclosure::install_host(GRANTS.into())
-        .map_err(|_| anyhow::anyhow!("Host requires a current ChatGPT or OpenRouter grant."))?;
+    codex_http_client::disclosure::install_host(GRANTS.into()).map_err(|_| {
+        anyhow::anyhow!("Desktop access requires a current ChatGPT or OpenRouter grant.")
+    })?;
     let hint = match &cli.subcommand {
         Some(Subcommand::Resume(resume)) => resume.config_overrides.cwd.as_deref(),
         _ => None,
     };
-    codex_install_context::host_session::authorize(hint.or(cli.interactive.cwd.as_deref()))?;
+    codex_install_context::host_session::authorize(mode, hint.or(cli.interactive.cwd.as_deref()))?;
     cli.interactive.no_daemon = true;
     cli.interactive.cwd = Some("/".into());
     if let Some(Subcommand::Resume(resume)) = &mut cli.subcommand {
@@ -125,11 +162,11 @@ fn check(cli: &TuiCli, remote: &InteractiveRemoteOptions) -> anyhow::Result<()> 
             && std::env::var_os("CODEX_EXEC_SERVER_URL").is_none()
             && std::env::var_os("CODEX_UI_HOST").is_none()
             && std::env::var_os("CODEX_TUI_IDLE_RESTART").is_none(),
-        "--host requires a fresh local window."
+        "Desktop access requires a fresh local window."
     );
     anyhow::ensure!(
         cli.prompt.is_none() && cli.images.is_empty() && cli.add_dir.is_empty(),
-        "Enter your prompt and share files with /access after opening Host."
+        "Enter your prompt and share files with /access after opening the session."
     );
     Ok(())
 }

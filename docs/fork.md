@@ -747,6 +747,28 @@ the network, development files and signing agents available. A filtered
 D-Bus connection exposes Secret Service for saved logins. This guards
 against accidental screen capture, not a hostile process with your UID.
 
+### Operator
+
+Run `codex --operator` or `codex --operator resume` on the production
+desktop. Check for **OPERATOR** in the password dialog and along the
+bottom of the terminal. It has its own history and grants. It uses
+the same enrolled providers as Host.
+
+**Trust this mode with your entire login account.** Ordinary file tools
+and `host_exec` still use `/access`. For administration, a user chat can
+explicitly run a command outside that view without another prompt.
+The command can use your files, network, SSH and devices. Its output
+goes to the chat. An unshared file is not protected from Operator.
+
+- `operator_exec` runs as you. Use noninteractive commands.
+- `operator_sudo` requests a fresh desktop password for one exact local
+  command. Check the arguments in the dialog. Remote permissions are
+  the destination's decision.
+
+Both take an argument vector and a reason. Commands start in `/`, have
+no stdin and return up to 64 KiB. Check the result before retrying an
+interrupted command. Asides and workers get neither tool.
+
 ## UI latency recorder
 
 Each TUI worker keeps content-free, fixed-capacity wall-time counters. Inspect it

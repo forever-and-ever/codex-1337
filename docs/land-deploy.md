@@ -52,8 +52,8 @@ Compare the dialog to the independent review report. The submitting
 land supplies the reference; it does not authenticate the verdict. Approval
 selects the controller, grant publisher and all workers on that channel.
 New launches resolve the selected snapshot once. Existing workers drain
-at idle. Open Lands windows replace their UI at a safe pause; Host windows
-and the desktop helpers keep their launch build until reopened. A selection
+at idle. Open Lands windows replace their UI at a safe pause; Host and Operator
+windows and the desktop helpers keep their launch build until reopened. A selection
 receipt does not mean every worker switched.
 A lost connection does not undo approval: check `switch/current` before
 retrying.

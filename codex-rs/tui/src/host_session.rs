@@ -6,9 +6,26 @@ use ratatui::style::Color;
 use ratatui::style::Modifier;
 use ratatui::style::Style;
 
-const BADGE: &str = " HOST ";
+pub(crate) fn badge() -> &'static str {
+    if codex_install_context::host_session::operator().is_some() {
+        " OPERATOR "
+    } else {
+        " HOST "
+    }
+}
+
+pub(crate) fn permissions() -> Option<&'static str> {
+    codex_install_context::host_session::active().then(|| {
+        if codex_install_context::host_session::operator().is_some() {
+            "Operator · desktop access"
+        } else {
+            "Host · /access"
+        }
+    })
+}
+
 pub(crate) fn status_start(badge: Option<&str>) -> u16 {
-    u16::try_from(badge.unwrap_or(BADGE).len() + 1).unwrap_or(u16::MAX)
+    u16::try_from(badge.unwrap_or(self::badge()).len() + 1).unwrap_or(u16::MAX)
 }
 
 pub(crate) fn reserve(area: Rect, start: u16) -> Rect {
@@ -45,7 +62,7 @@ pub(crate) fn paint(area: Rect, buffer: &mut Buffer, badge: Option<&str>) {
     buffer.set_stringn(
         area.left(),
         row,
-        badge.unwrap_or(BADGE),
+        badge.unwrap_or(self::badge()),
         usize::from(area.width),
         style,
     );

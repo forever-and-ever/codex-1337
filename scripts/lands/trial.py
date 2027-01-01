@@ -626,6 +626,7 @@ def admission() -> None:
     for args in [
         ("--land", "dev", "list-lands"),
         ("--host",),
+        ("--operator",),
         ("--no-daemon",),
         ("exec",),
         ("--land", "missing"),

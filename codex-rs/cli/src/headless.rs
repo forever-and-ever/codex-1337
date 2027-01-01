@@ -10,7 +10,7 @@ use crate::MultitoolCli;
 use crate::Subcommand;
 
 pub(super) fn enforce(cli: &MultitoolCli) -> anyhow::Result<()> {
-    if cli.host {
+    if cli.desktop.mode().is_some() {
         return Ok(());
     }
     let executor = match &cli.subcommand {
