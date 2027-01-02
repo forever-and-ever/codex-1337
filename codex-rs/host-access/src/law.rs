@@ -77,22 +77,54 @@ pub(super) fn cut(selected: bool, present: bool, covered: bool) -> bool {
     (selected || present) && !covered
 }
 
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(super) enum Pair {
+    Files,
+    Trees,
+    Mixed,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+#[derive(Clone, Copy)]
+pub(super) enum Identity {
+    Original,
+    SameMount,
+    OtherMount,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(super) enum Refusal {
+    Kind,
+    Mount,
+    Replaced,
+    ReadOnly,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
-        #![verifier::proof_note("Dispatch the exact grant or reject the changed binding")]
-        out.is_some() <==> same_object && (!grant || !read_only),
-        out.is_some() ==> out.unwrap() == grant,
+        #![verifier::proof_note("Only interactive regular files may change objects on the same mount; no grant can cross a mount, change kind or lose its write bit")]
+        out.is_ok() <==> !(pair is Mixed) && (!grant || !read_only)
+            && (identity is Original || (interactive && pair is Files && identity is SameMount)),
+        out is Ok ==> out->Ok_0 == grant,
 ))]
-pub(super) fn writable(grant: bool, same_object: bool, read_only: bool) -> Option<bool> {
-    if same_object && !(grant && read_only) {
-        Some(grant)
-    } else {
-        None
+pub(super) fn writable(
+    grant: bool,
+    interactive: bool,
+    pair: Pair,
+    identity: Identity,
+    read_only: bool,
+) -> Result<bool, Refusal> {
+    match (pair, identity) {
+        (Pair::Mixed, _) => Err(Refusal::Kind),
+        (_, Identity::OtherMount) => Err(Refusal::Mount),
+        (Pair::Trees, Identity::SameMount) => Err(Refusal::Replaced),
+        (Pair::Files, Identity::SameMount) if !interactive => Err(Refusal::Replaced),
+        _ if grant && read_only => Err(Refusal::ReadOnly),
+        _ => Ok(grant),
     }
 }
 
-/// A management review (no request) cannot answer an arriving request.
-/// Closing a request cannot turn its review into a management action.
 #[cfg_attr(verus_keep_ghost, verus_spec(out =>
     ensures
         #![verifier::proof_note("A working copy cannot install itself or outlive its review")]

@@ -741,9 +741,13 @@ The active Host profile stays outside its own view. Fixed desktop
 - Forks, asides and workers share access. Resume and rewind keep live
   grants. Unrelated Host chats start empty. Older Host transcripts without
   a table stay on disk but cannot resume.
-- A folder covers future files, not nested mounts. Share a mounted folder
-  separately. If a file is replaced or its mount changes, select it again.
-  The table controls reads and writes. Host doesn't consult Guardian.
+- A file grant follows its name on the same mount, including saves by
+  replacement. A folder grant stays with the original folder and covers
+  future files, not nested mounts. Neither follows symlinks.
+- A missing or unavailable path doesn't block the others. In `/access`,
+  select a **!** row to see why. **Enter** reselects a replaced folder
+  or changed mount. The agent can also request that path again.
+- The table controls reads and writes. Host doesn't consult Guardian.
 - Removing access stops new actions. Stop running commands in the window
   where they started. Revocation cannot erase text or copies already made.
 - Actions run in private family scratch at `/work`, with Bash, Python 3

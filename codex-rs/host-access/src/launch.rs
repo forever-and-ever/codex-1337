@@ -20,6 +20,7 @@ use tokio::io::BufReader;
 
 use crate::Binding;
 use crate::Family;
+use crate::Grant;
 use crate::Snapshot;
 use crate::Table;
 use crate::law;
@@ -55,6 +56,14 @@ enum Scope {
 }
 
 impl Scope {
+    fn for_family(family: Family) -> Result<Self> {
+        let root = &family.desk.root;
+        match family.desk.batch {
+            None => Self::interactive(root),
+            Some(_) => Self::batch(root),
+        }
+    }
+
     fn interactive(root: &Path) -> Result<Self> {
         Ok(Self::Interactive {
             profile: root.parent().context("No Host profile")?.to_owned(),
@@ -216,13 +225,6 @@ pub(super) fn batch_lookup(
         .collect())
 }
 
-fn snapshot(paths: &[&Path], scope: &Scope) -> Result<Vec<Binding>> {
-    probe(paths, scope)?
-        .into_iter()
-        .map(|b| b.map_err(|e| anyhow::Error::msg(e.message())))
-        .collect()
-}
-
 /// Validate the actual candidate view before publishing. EOF after the
 /// builder's ready signal tears it down without sending any user payload.
 pub(super) fn validate_batch(
@@ -231,14 +233,7 @@ pub(super) fn validate_batch(
     selected: impl Fn(&str) -> bool,
 ) -> Result<()> {
     let stage = TempDir::new_in(&family.desk.root)?;
-    let plan = prepare(family, table, &stage)?;
-    for entry in &plan.entries {
-        ensure!(
-            !selected(entry.key) || entry.binding == table.grants[entry.key].binding,
-            "Selection changed. Choose {} again.",
-            entry.binding.path.display()
-        );
-    }
+    let plan = prepare(family, table, &stage, selected)?;
     let mut proc = builder("prepare").spawn()?;
     let mut input = proc.stdin.take().context("Missing builder input")?;
     serde_json::to_writer(&mut input, &plan)?;
@@ -249,19 +244,14 @@ pub(super) fn validate_batch(
         check.status.success() && check.stdout == b"ready\n",
         "Cannot mount this selection. Check /access for missing files or changed mounts."
     );
-    ensure!(
-        capture(table, &plan.scope)?
-            .iter()
-            .eq(plan.entries.iter().map(|entry| &entry.binding)),
-        "Files changed during approval. Choose the affected path again."
-    );
-    Ok(())
+    recheck(plan.entries.iter().map(|entry| &entry.binding), &plan.scope)
 }
 
 pub(super) fn inspect(root: &Path, path: &Path) -> Result<Binding> {
-    snapshot(&[path], &Scope::interactive(root)?)?
+    lookup(root, &[path])?
         .pop()
-        .context("No selected file")
+        .context("No selected file")?
+        .map_err(|problem| anyhow::Error::msg(problem.message()))
 }
 
 #[derive(Serialize)]
@@ -296,15 +286,112 @@ struct Finished {
     edits: BTreeMap<String, String>,
 }
 
-fn capture(table: &Table, scope: &Scope) -> Result<Vec<Binding>> {
-    snapshot(
-        &table
-            .grants
-            .values()
-            .map(crate::Grant::path)
-            .collect::<Vec<_>>(),
-        scope,
-    )
+// objects.py::identify encodes boot:mount:device:inode:birth_seconds:nanos.
+// A mount ID is never reused during a boot. Unknown formats cannot follow names.
+fn mount(identity: &str) -> Option<(&str, &str, &str)> {
+    let mut parts = identity.split(':');
+    let key = (parts.next()?, parts.next()?, parts.next()?);
+    (parts.count() == 3).then_some(key)
+}
+
+impl Binding {
+    fn identity_at(&self, live: &Self) -> law::Identity {
+        if self.identity == live.identity {
+            law::Identity::Original
+        } else if mount(&self.identity).is_some_and(|id| Some(id) == mount(&live.identity)) {
+            law::Identity::SameMount
+        } else {
+            law::Identity::OtherMount
+        }
+    }
+}
+
+impl Grant {
+    fn resolve<'a>(
+        &self,
+        key: &'a str,
+        binding: Binding,
+        scope: &Scope,
+    ) -> Result<Entry<'a>, &'static str> {
+        let pair = match (self.tree(), binding.tree) {
+            (false, false) => law::Pair::Files,
+            (true, true) => law::Pair::Trees,
+            _ => law::Pair::Mixed,
+        };
+        let write = law::writable(
+            self.write,
+            matches!(scope, Scope::Interactive { .. }),
+            pair,
+            self.binding.identity_at(&binding),
+            binding.read_only,
+        )
+        .map_err(|why| match why {
+            law::Refusal::Kind => "File type changed.",
+            law::Refusal::Mount => "Mount changed.",
+            law::Refusal::Replaced if self.tree() => "Folder replaced.",
+            law::Refusal::Replaced => "File replaced.",
+            law::Refusal::ReadOnly => "No longer writable.",
+        })?;
+        Ok(Entry {
+            key,
+            target: crate::destination(key),
+            cuts: exclusions(&self.binding, &binding),
+            binding,
+            write,
+        })
+    }
+}
+
+/// One projection for review, listing and dispatch. Per-path failures are
+/// data; a failed or incomplete inspection never produces a view.
+pub(super) struct Projection<'a> {
+    scope: Scope,
+    entries: BTreeMap<&'a str, Result<Entry<'a>, &'static str>>,
+}
+
+impl Projection<'_> {
+    pub(super) fn binding(&self, key: &str) -> Result<&Binding, &'static str> {
+        self.entries[key]
+            .as_ref()
+            .map(|entry| &entry.binding)
+            .map_err(|&reason| reason)
+    }
+}
+
+pub(super) fn project(family: Family, table: &Table) -> Result<Projection<'_>> {
+    let scope = Scope::for_family(family)?;
+    let paths = table.grants.values().map(Grant::path).collect::<Vec<_>>();
+    let observed = probe(&paths, &scope)?;
+    let entries = table
+        .grants
+        .iter()
+        .zip(observed)
+        .map(|((key, grant), lookup)| {
+            let entry = lookup
+                .map_err(LookupFailure::message)
+                .and_then(|binding| grant.resolve(key, binding, &scope));
+            (key.as_str(), entry)
+        })
+        .collect();
+    Ok(Projection { scope, entries })
+}
+
+/// Check the exact objects pinned for this action, not a fresh resolution
+/// of their names. A previously missing path cannot join this view.
+fn recheck<'a>(bindings: impl Iterator<Item = &'a Binding>, scope: &Scope) -> Result<()> {
+    let bindings = bindings.collect::<Vec<_>>();
+    let paths = bindings
+        .iter()
+        .map(|b| b.path.as_path())
+        .collect::<Vec<_>>();
+    for (binding, observed) in bindings.into_iter().zip(probe(&paths, scope)?) {
+        ensure!(
+            observed.as_ref().ok() == Some(binding),
+            "{} changed during preparation. Try again.",
+            binding.path.display()
+        );
+    }
+    Ok(())
 }
 
 fn exclusions(saved: &Binding, live: &Binding) -> Vec<PathBuf> {
@@ -332,31 +419,32 @@ pub(super) fn current_cuts(family: Family, binding: &Binding) -> Result<Vec<Path
     Ok(exclusions(binding, &live))
 }
 
-fn prepare<'a>(family: Family, table: &'a Table, stage: &'a TempDir) -> Result<Plan<'a>> {
+fn prepare<'a>(
+    family: Family,
+    table: &'a Table,
+    stage: &'a TempDir,
+    selected: impl Fn(&str) -> bool,
+) -> Result<Plan<'a>> {
     let root = &family.desk.root;
-    let scope = if family.desk.batch.is_some() {
-        Scope::batch(root)?
-    } else {
-        Scope::interactive(root)?
-    };
-    let live = capture(table, &scope)?;
+    let view = project(family, table)?;
+    let scope = view.scope;
     let mut entries = Vec::new();
-    for ((key, grant), binding) in table.grants.iter().zip(live) {
-        let saved = &grant.binding;
-        let write = law::writable(
-            grant.write,
-            binding.identity == saved.identity && binding.tree == saved.tree,
-            binding.read_only,
-        )
-        .context("A Host root changed. Reopen /access.")?;
-        let cuts = exclusions(saved, &binding);
-        entries.push(Entry {
-            key,
-            target: crate::destination(key),
-            binding,
-            cuts,
-            write,
-        });
+    for (key, candidate) in view.entries {
+        if selected(key) {
+            let shown = &table.grants[key].binding;
+            ensure!(
+                candidate
+                    .as_ref()
+                    .is_ok_and(|entry| &entry.binding == shown),
+                "{} changed. Select it again.",
+                shown.path.display()
+            );
+        }
+        match candidate {
+            Ok(entry) => entries.push(entry),
+            Err(_) if matches!(scope, Scope::Interactive { .. }) => {}
+            Err(reason) => anyhow::bail!("{}: {reason}", crate::destination(key)),
+        }
     }
     let scratch = root.join("scratch").join(family.id.to_string());
     private_dir(&scratch)?;
@@ -518,7 +606,7 @@ impl Family {
         let stage = TempDir::new_in(&self.desk.root)?;
         let (_stage, table, mut packet, bindings, scope) =
             tokio::task::spawn_blocking(move || -> Result<_> {
-                let plan = prepare(self, &table, &stage)?;
+                let plan = prepare(self, &table, &stage, |_| false)?;
                 let packet = serde_json::to_vec(&plan)?;
                 let bindings = plan
                     .entries
@@ -548,8 +636,7 @@ impl Family {
             .snapshots
             .values()
             .any(|s| !matches!(s, Snapshot::Listing { .. }));
-        let latest = tokio::task::spawn_blocking(move || capture(&table, &scope)).await??;
-        ensure!(latest == bindings, "Host mounts changed during preparation");
+        tokio::task::spawn_blocking(move || recheck(bindings.iter(), &scope)).await??;
         let payload = self
             .with_table(|owner, current| {
                 law::release(

@@ -185,6 +185,7 @@ pub struct Draft {
     family: Family,
     request: Option<Ticket>,
     initial: Table,
+    unavailable: BTreeMap<PathBuf, &'static str>,
     rows: Vec<Row>,
     removed: Vec<(usize, Row)>,
 }
@@ -205,7 +206,6 @@ struct Unavailable {
 enum Issue<'a> {
     Lookup(&'static str),
     ReadOnly,
-    Changed,
     Covered(&'a Grant),
     Contains(&'a Path),
     Overlap(&'a Path),
@@ -216,7 +216,6 @@ impl Issue<'_> {
         match self {
             Self::Lookup(reason) => reason,
             Self::ReadOnly => "Read-only.",
-            Self::Changed => "Previously shared file changed.",
             Self::Covered(_) => "Already shared through a folder.",
             Self::Contains(_) => "Overlaps an existing grant.",
             Self::Overlap(_) => "Overlaps another request row.",
@@ -227,7 +226,6 @@ impl Issue<'_> {
         match self {
             Self::Lookup(reason) => (*reason).into(),
             Self::ReadOnly => "Read-only. Press Space for [r].".into(),
-            Self::Changed => "File changed. Select it again in /access.".into(),
             Self::Covered(old) => {
                 let mode = if old.write { "rw" } else { "r" };
                 format!("Already shared via {} [{mode}].", old.path().display())
@@ -427,6 +425,16 @@ impl Family {
             .pending()
             .get(&self.id)
             .map(|p| (p.ticket, p.rows.clone()));
+        let view = launch::project(self, &initial)?;
+        let unavailable = initial
+            .grants
+            .iter()
+            .filter_map(|(key, grant)| {
+                view.binding(key)
+                    .err()
+                    .map(|reason| (grant.path().to_owned(), reason))
+            })
+            .collect();
         let (request, rows) = if let Some((ticket, suggestions)) = pending {
             let paths: Vec<_> = suggestions.iter().map(|s| desktop_path(&s.path)).collect();
             let lookup: Vec<_> = paths.iter().map(PathBuf::as_path).collect();
@@ -449,7 +457,14 @@ impl Family {
                 .iter()
                 .map(|(name, grant)| Row {
                     source: Source::Existing(name.clone()),
-                    target: Ok(grant.binding.clone()),
+                    // Show the file at the name today. Never refresh a folder's
+                    // saved mount cuts by opening the management popup.
+                    target: Ok(view
+                        .binding(name)
+                        .ok()
+                        .filter(|b| !b.tree)
+                        .unwrap_or(&grant.binding)
+                        .clone()),
                     access: Access::file(grant.write),
                     admin: false,
                 })
@@ -473,6 +488,7 @@ impl Family {
             family: self,
             request,
             initial,
+            unavailable,
             rows,
             removed: Vec::new(),
         })
@@ -515,6 +531,9 @@ impl Draft {
     }
 
     pub fn previous(&self, row: &Row) -> Option<String> {
+        if self.unavailable.contains_key(row.path()) {
+            return None;
+        }
         let label = if let Some(s) = row
             .path()
             .to_str()
@@ -595,7 +614,9 @@ impl Draft {
         self.removed.iter().find_map(|(_, row)| {
             self.original()
                 .values()
-                .find(|grant| grant.binding.covers(row.path()))
+                .find(|grant| {
+                    !self.unavailable.contains_key(grant.path()) && grant.binding.covers(row.path())
+                })
                 .map(Grant::path)
         })
     }
@@ -649,6 +670,12 @@ impl Draft {
     fn check(&self, index: usize) -> Result<(), Issue<'_>> {
         let row = &self.rows[index];
         if self.kept_snapshot(row).is_none() {
+            if matches!(row.source, Source::Existing(_))
+                && self.unavailable.contains_key(row.path())
+                && self.kept_grant(row).is_none()
+            {
+                return Err(Issue::Lookup("Reselect the path before editing access."));
+            }
             if row.snapshot()
                 && (!row.path().is_absolute()
                     || row.path().components().collect::<PathBuf>().as_os_str()
@@ -697,12 +724,16 @@ impl Draft {
         if self.requesting() {
             for old in self.original().values() {
                 if old.path() == row.path() {
-                    if row.target.as_ref().ok() != Some(&old.binding) {
-                        return Err(Issue::Changed);
+                    // This approval explicitly selects the current object.
+                    continue;
+                }
+                if old.binding.covers(row.path()) && row.access != Access::List {
+                    if self.unavailable.contains_key(old.path()) {
+                        return Err(Issue::Contains(old.path()));
                     }
-                } else if old.binding.covers(row.path()) && row.access != Access::List {
                     return Err(Issue::Covered(old));
-                } else if row.covers(old.path()) {
+                }
+                if row.covers(old.path()) {
                     return Err(Issue::Contains(old.path()));
                 }
             }
@@ -727,6 +758,15 @@ impl Draft {
         Ok(())
     }
 
+    fn kept_grant(&self, row: &Row) -> Option<&Grant> {
+        let Source::Existing(key) = &row.source else {
+            return None;
+        };
+        self.original()
+            .get(key)
+            .filter(|old| !row.snapshot() && old.write == row.writable())
+    }
+
     fn kept_snapshot(&self, row: &Row) -> Option<&Snapshot> {
         let Source::Existing(key) = &row.source else {
             return None;
@@ -740,6 +780,19 @@ impl Draft {
     pub fn issue(&self, index: usize) -> Option<String> {
         self.rows.get(index)?;
         self.check(index).err().map(|e| e.operator_message())
+    }
+
+    /// A missing old grant is informative, not a veto over other edits.
+    pub fn notice(&self, index: usize) -> Option<String> {
+        let row = self.rows.get(index)?;
+        self.issue(index).or_else(|| {
+            let reason = self.unavailable.get(row.path())?;
+            match row.source {
+                Source::Existing(_) => Some(format!("{reason} Enter reselects · Del removes")),
+                Source::Request(_) => Some(format!("{reason} Approve to share the current path.")),
+                Source::Selected => None,
+            }
+        })
     }
 
     pub fn grant_count(&self) -> usize {
@@ -759,12 +812,8 @@ impl Draft {
     pub fn edited(&self) -> bool {
         self.initial.len() != self.rows.len()
             || self.rows.iter().any(|row| match &row.source {
-                Source::Existing(key) => {
-                    self.kept_snapshot(row).is_none()
-                        && !self
-                            .original()
-                            .get(key)
-                            .is_some_and(|old| !row.snapshot() && old.write == row.writable())
+                Source::Existing(_) => {
+                    self.kept_snapshot(row).is_none() && self.kept_grant(row).is_none()
                 }
                 _ => true,
             })
@@ -930,6 +979,10 @@ impl Draft {
                 proposed.grants.retain(|_, old| old.path() != row.path());
                 Arc::make_mut(&mut proposed.snapshots).remove(key);
             }
+            if let Some(old) = self.kept_grant(row) {
+                proposed.grants.insert(key.to_owned(), old.clone());
+                continue;
+            }
             let handle = if let Some(item) = captured {
                 let handle = item.handle(key);
                 Arc::make_mut(&mut proposed.snapshots).insert(key.to_owned(), item);
@@ -940,10 +993,8 @@ impl Draft {
                     binding: binding.clone(),
                     write: row.writable(),
                 };
-                if self.requesting() || self.original().get(key) != Some(&grant) {
-                    validate.push(key);
-                }
-                let handle = grant.handle(key);
+                validate.push(key);
+                let handle = grant.handle(key, None);
                 proposed.grants.insert(key.to_owned(), grant);
                 handle
             };

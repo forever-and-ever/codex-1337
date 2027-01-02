@@ -105,19 +105,22 @@ the errors without editing the table. Errors disclose no other paths.
 Removed rows and denials report neither grants nor errors. None of these
 omissions revoke existing access, including access through a tree.
 
-An existing grant cannot silently change objects. A failed commit, deferral
-or cancellation is not a decision. Approval and denial carry the operator's
-note, if any. Only explicit management edits replace the table. Listing
-access always projects the whole current table.
+An approval binds the selection reviewed by the operator. A failed commit,
+deferral or cancellation is not a decision. Approval and denial carry the
+operator's note, if any. Only explicit management edits replace the table.
 
-A live grant identifies one file or tree on one mount. Include future ordinary
+An interactive file grant follows its absolute name on the approved mount.
+Between actions a regular file may replace another at that name. A directory
+grant names the original directory. Neither follows a symlink, a change of
+kind or a different mount. A fresh approval of the exact path can replace
+the grant. Pin and recheck the exact object for the duration of preparation,
+including when approving a new selection. Include future ordinary
 children of a tree. Exclude first mount boundaries **both** at selection
 and in the dispatch snapshot, including same-device binds and files. A
 boundary may reveal its name and an inert placeholder, never its contents
 or the covered object. A separately approved mount has a separate handle.
 Changing the mount layout alone never authorizes a new mounted source.
-Suspend an ambiguous or replaced binding. These are route guarantees,
-not a claim that the same bytes have no other name.
+These are route guarantees, not a claim that the same bytes have no other name.
 
 A listing is a snapshot of immediate names and entry kinds, never a
 directory grant. It imports no child, link target, nested mount or file
@@ -145,13 +148,17 @@ across files. Report partial or uncertain completion. No denied or stale
 approval may publish a copy or release an install. Assume unrelated writers do not race the final checked
 write; external changes while reviewing must invalidate the proposal.
 
-The family table alone determines the interactive Host desktop grants. Project
-each live grant or working copy's write bit unchanged into both listings
-and execution. A changed live object or a read-only mount under a writable
-grant invalidates the view; never silently downgrade. Ordinary chat presets, including old Read Only
-selections, have no say. Do not send Host context to Guardian. Reject an
+The family table alone determines the interactive Host desktop grants.
+Project each available grant or working copy's write bit unchanged. If a
+path is absent, no longer matches or cannot supply that access, omit it
+from this action, not from the table. List the reason alongside its saved
+mode. Never silently downgrade it or block unrelated grants. A failed
+inspection of the table itself still prevents dispatch. Ordinary chat
+presets, including old Read Only selections, have no say. Do not send
+Host context to Guardian. Reject an
 incompatible mandatory policy instead of executing outside it. Fixed jobs
-retain their own immutable table.
+retain their own immutable table: every object must still match or the
+whole job's view fails.
 
 A pending request belongs to the family, not to a popup. A missed notice or
 busy editor cannot hide the outstanding decision. Present it when input is

@@ -216,9 +216,83 @@ python3 -c 'import pathlib; print(pathlib.Path.cwd())'",
     let restarted = Box::leak(Box::new(Desk::new(&profile)));
     restarted.join(child, None, true)?;
     assert_eq!(attached(restarted, child).handles()?, branch.handles()?);
+    // Give a fixed job the same starting objects as the interactive family.
+    let fixed = Box::leak(Box::new(Desk {
+        batch: Some(super::Batch::Files(super::batch::Approved(
+            branch.with_table(|_, table| table.clone())?,
+        ))),
+        ..Desk::new(&profile)
+    }));
+    fixed.counts().insert(other, (other, 2));
+    let job = attached(fixed, other);
+    assert_eq!(job.execute("true".into()).await?.exit_code, Some(0));
+
+    let next = home.join("next");
+    fs::write(&next, "second")?;
+    fs::rename(&next, &private)?;
+    assert!(job.execute("true".into()).await.is_err());
     fs::rename(&tree, home.join("old"))?;
     fs::create_dir(&tree)?;
-    assert!(branch.execute("true".into()).await.is_err());
+    fs::write(tree.join("read"), "replacement")?;
+    let resumed = attached(restarted, child);
+    let action = resumed
+        .execute(format!(
+            "set -e; test ! -e '{project}'; cat '{file}'; echo third >'{file}'"
+        ))
+        .await?;
+    assert_eq!(action.output, "second");
+    assert_eq!(fs::read_to_string(&private)?, "third\n");
+    assert_eq!(
+        serde_json::to_value(resumed.handles()?)?,
+        serde_json::json!([
+            {"path":file, "tree":false, "write":true},
+            {"path":project, "tree":true, "write":true, "unavailable":"Folder replaced."}
+        ])
+    );
+
+    // A gap keeps the reference. Neither a symlink nor a folder can fill it.
+    fs::remove_file(&private)?;
+    let absent = format!("test ! -e '{file}' && test ! -e '{project}'");
+    assert_eq!(branch.execute(absent.clone()).await?.exit_code, Some(0));
+    symlink(tree.join("read"), &private)?;
+    assert_eq!(branch.execute(absent.clone()).await?.exit_code, Some(0));
+    fs::remove_file(&private)?;
+    fs::create_dir(&private)?;
+    assert_eq!(branch.execute(absent).await?.exit_code, Some(0));
+    fs::remove_dir(&private)?;
+    fs::write(&private, "fourth")?;
+    assert_eq!(
+        branch.execute(format!("cat '{file}'")).await?.output,
+        "fourth"
+    );
+
+    // Simulate a different mount of the very same device.
+    {
+        let mut db = desk.lock()?;
+        let grant = db
+            .ledger
+            .tables
+            .get_mut(&parent.id)
+            .expect("table")
+            .grants
+            .get_mut(private.to_str().expect("fixture"))
+            .expect("file");
+        let mut parts = grant.binding.identity.split(':').collect::<Vec<_>>();
+        parts[1] = "0";
+        grant.binding.identity = parts.join(":");
+        desk.publish(&db)?;
+    }
+    assert_eq!(
+        serde_json::to_value(branch.handles()?)?[0]["unavailable"],
+        "Mount changed."
+    );
+    assert_eq!(
+        branch
+            .execute(format!("test ! -e '{file}'"))
+            .await?
+            .exit_code,
+        Some(0)
+    );
     let mut revoke = parent.review()?;
     revoke.remove(1);
     revoke.remove(0);

@@ -101,7 +101,14 @@ pub struct Handle {
     pub tree: bool,
     pub write: bool,
     #[serde(flatten)]
-    snapshot: Option<admin::Description>,
+    details: Option<Details>,
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(untagged)]
+enum Details {
+    Snapshot(admin::Description),
+    Unavailable { unavailable: &'static str },
 }
 
 impl Table {
@@ -115,27 +122,15 @@ impl Table {
             .filter_map(|(name, snapshot)| snapshot.change().map(|change| (name.as_str(), change)))
             .collect()
     }
-
-    fn handles(&self) -> Vec<Handle> {
-        self.grants
-            .iter()
-            .map(|(key, grant)| grant.handle(key))
-            .chain(
-                self.snapshots
-                    .iter()
-                    .map(|(key, snapshot)| snapshot.handle(key)),
-            )
-            .collect()
-    }
 }
 
 impl Grant {
-    fn handle(&self, key: &str) -> Handle {
+    fn handle(&self, key: &str, unavailable: Option<&'static str>) -> Handle {
         Handle {
             path: destination(key),
             tree: self.tree(),
             write: self.write,
-            snapshot: None,
+            details: unavailable.map(|unavailable| Details::Unavailable { unavailable }),
         }
     }
     pub fn path(&self) -> &Path {
@@ -406,7 +401,19 @@ impl Family {
     }
 
     pub fn handles(self) -> Result<Vec<Handle>> {
-        self.with_table(|_, table| table.handles())
+        let table = self.with_table(|_, table| table.clone())?;
+        let view = launch::project(self, &table)?;
+        Ok(table
+            .grants
+            .iter()
+            .map(|(key, grant)| grant.handle(key, view.binding(key).err()))
+            .chain(
+                table
+                    .snapshots
+                    .iter()
+                    .map(|(key, snapshot)| snapshot.handle(key)),
+            )
+            .collect())
     }
 }
 

@@ -144,7 +144,7 @@ impl Snapshot {
             path: destination(key),
             tree: false,
             write: matches!(self, Self::Edit { .. }),
-            snapshot: Some(match self {
+            details: Some(crate::Details::Snapshot(match self {
                 Self::Listing {
                     admin: false,
                     entries,
@@ -163,7 +163,7 @@ impl Snapshot {
                     ..
                 } => Description::RootCreate,
                 Self::Edit { .. } => Description::RootEdit,
-            }),
+            })),
         }
     }
 

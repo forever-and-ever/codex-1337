@@ -227,16 +227,55 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     );
     assert_eq!(family.handles()?.len(), 3);
 
-    let pending = family.request(vec![row(&docs, false)])?;
-    ui.open(family).await;
+    // Old file grant, replaced folder, two missing sidecars and an unrelated
+    // grant: one key still answers the entire request.
+    let saved = dir.path().join("save");
+    fs::write(&saved, "second")?;
+    fs::rename(&saved, &docs)?;
+    fs::rename(&src, dir.path().join("previous"))?;
+    fs::create_dir(&src)?;
+    let sidecar = dir.path().join("absent-shm");
+    let pending = family.request(vec![
+        row(&docs, false),
+        row(&absent, true),
+        row(&sidecar, true),
+        row(&config, true),
+    ])?;
+    let mixed = ui.open(family).await;
+    assert!(mixed.contains("Approve 2 + send 2 errors"), "{mixed}");
     ui.key(Char('a'));
     ui.wait("").await;
     assert_eq!(
         serde_json::to_value(pending.answer().await?)?,
         json!({
-            "decision":"approved","granted":[{"path":mirror(&docs),"tree":false,"write":true}]
+            "decision":"approved",
+            "granted":[{"path":mirror(&docs),"tree":false,"write":true},
+                       {"path":mirror(&config),"tree":false,"write":false}],
+            "errors":[{"path":absent,"error":"Not found."},
+                      {"path":sidecar,"error":"Not found."}]
         })
     );
+    ui.open(family).await;
+    ui.key(Down);
+    let unavailable = ui.render();
+    assert!(
+        unavailable.contains("Folder replaced.") && unavailable.contains("Enter reselects"),
+        "{unavailable}"
+    );
+    ui.key(Esc);
+    let pending = family.request(vec![row(&src, false)])?;
+    let refresh = ui.open(family).await;
+    assert!(
+        refresh.contains("Folder replaced.") && refresh.contains("Approve 1"),
+        "{refresh}"
+    );
+    ui.key(Char('a'));
+    ui.wait("").await;
+    assert_eq!(
+        serde_json::to_value(pending.answer().await?)?["granted"],
+        json!([project])
+    );
+    assert!(!serde_json::to_string(&family.handles()?)?.contains("unavailable"));
     let pending = family.request(vec![row(&absent, true)])?;
     let choose = ui.open(family).await;
     assert!(

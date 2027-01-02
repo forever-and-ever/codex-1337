@@ -245,7 +245,10 @@ pub(super) fn details(draft: &Draft, index: usize, note: &str) -> Vec<String> {
         if let Some(old) = draft.previous(row) {
             lines.push(format!("Currently {old}"));
         }
-        if row.resolved() {
+        if let Some(notice) = draft.notice(index) {
+            lines.push(notice);
+        }
+        if row.resolved() && (draft.requesting() || draft.notice(index).is_none()) {
             match draft.exclusions(row) {
                 Ok(cuts) => lines.extend(
                     cuts.iter()
@@ -262,6 +265,7 @@ pub(super) fn details(draft: &Draft, index: usize, note: &str) -> Vec<String> {
     }
     lines.extend([
         "Forks, side chats and workers share access until revoked. Rewind keeps it.".into(),
+        "Files follow their names on the same mount. Replaced folders need approval.".into(),
         "Folders include future files, not nested mounts or the active Host profile.".into(),
         "The agent sees approved desktop paths under /files.".into(),
         "[ls] shares names and types only. Root files are working copies.".into(),

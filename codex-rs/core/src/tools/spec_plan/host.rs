@@ -187,8 +187,9 @@ impl FileTool {
             .map_err(|_| fault("No active Host family."))?;
         match self {
             Self::List => {
-                return family
-                    .handles()
+                return tokio::task::spawn_blocking(move || family.handles())
+                    .await
+                    .map_err(|_| fault("File table unavailable."))?
                     .map(|files| json!(files))
                     .map_err(|_| fault("File table unavailable."));
             }
@@ -245,7 +246,7 @@ impl ToolExecutor<ToolInvocation> for FileTool {
         let path = || JsonSchema::string(Some("Path inside /files or /work".into()));
         let (description, fields, required) = match self {
             Self::List => (
-                "List shared file handles for this chat family.",
+                "List family grants. An unavailable entry shows the saved mode and reason, not a mounted path.",
                 BTreeMap::new(),
                 vec![],
             ),

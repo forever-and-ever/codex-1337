@@ -405,7 +405,7 @@ impl Editor {
     fn context(&self, width: u16, draft: &Draft) -> Vec<Line<'static>> {
         let mut lines = Vec::new();
         let row = draft.rows().get(self.selected);
-        let issue = draft.issue(self.selected);
+        let issue = draft.notice(self.selected);
         if let Some(row) = row {
             if Line::from(target(row)).width()
                 > usize::from(
@@ -553,7 +553,12 @@ impl Editor {
         }
         let window = canvas.window(start, end, rows.len(), self.selected);
         for (y, i) in (start..end).zip(window) {
-            canvas.row(y, i, &rows[i], i == self.selected, draft.issue(i).is_some());
+            let flagged = if request {
+                draft.issue(i)
+            } else {
+                draft.notice(i)
+            };
+            canvas.row(y, i, &rows[i], i == self.selected, flagged.is_some());
         }
     }
 
