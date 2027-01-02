@@ -8,6 +8,6 @@ expression: normalized_backend_snapshot(terminal.backend())
 "────────────────────────────────────────────────────────────────────────────────"
 "                                                                                "
 "› Ask Codex to do anything                                                      "
-"                                                                              󰜗 "
+"                                                                          󰜗  ⚡ " Hidden by multi-width symbols: [(78, " ")]
 "  gpt-5.4 xhigh fast · /tmp/project                                             "
 "  ? for shortcuts                                                               "

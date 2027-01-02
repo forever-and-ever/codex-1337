@@ -366,6 +366,7 @@ impl ChatWidget {
             options.separate_status_line = options.command_popup_placement
                 != crate::bottom_pane::CommandPopupPlacement::AboveComposer;
             options.tray = crate::bottom_pane::ComposerTray {
+                service_tier: self.current_service_tier(),
                 cache: self.prompt_cache,
                 weekly_reset: self.weekly_reset_armed(),
                 weekly_reserve_percent: self.weekly_reserve_percent(),

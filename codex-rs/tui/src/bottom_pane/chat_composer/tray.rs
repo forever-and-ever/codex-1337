@@ -4,6 +4,7 @@ use crate::style::status_style;
 use crate::ui_consts::LIVE_PREFIX_COLS;
 use codex_app_server_protocol::AlarmSummary;
 use codex_app_server_protocol::PromptCacheEstimate;
+use codex_protocol::config_types::ServiceTier;
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::Stylize;
@@ -12,6 +13,7 @@ use ratatui::text::Span;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ComposerTray<'a> {
+    pub(crate) service_tier: Option<&'a str>,
     pub(crate) cache: PromptCacheEstimate,
     pub(crate) weekly_reset: bool,
     pub(crate) weekly_reserve_percent: Option<std::num::NonZeroU8>,
@@ -21,6 +23,7 @@ pub(crate) struct ComposerTray<'a> {
 impl Default for ComposerTray<'_> {
     fn default() -> Self {
         Self {
+            service_tier: None,
             cache: PromptCacheEstimate::Cold,
             weekly_reset: false,
             weekly_reserve_percent: None,
@@ -50,6 +53,17 @@ impl ComposerTray<'_> {
             super::alarm_indicator::line(self.alarms),
             self.weekly_reserve_percent
                 .map(|percent| Line::from(format!("{percent}% reserved").cyan())),
+            self.service_tier.and_then(|tier| {
+                let bolts = match tier {
+                    "ultrafast" => "⚡⚡",
+                    _ if ServiceTier::from_request_value(tier) == Some(ServiceTier::Fast) => "⚡",
+                    _ => return None,
+                };
+                Some(Line::from(Span::styled(
+                    bolts,
+                    status_style(StatusTone::Attention),
+                )))
+            }),
             cold.then(|| Line::from("\u{F0717}".cyan())),
         ];
         let mut left = right;
