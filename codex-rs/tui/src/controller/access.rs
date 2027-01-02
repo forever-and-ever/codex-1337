@@ -9,6 +9,7 @@ use codex_config::land_access::FILE;
 use codex_config::land_access::LandAccess;
 use codex_config::land_access::Settings;
 use codex_config::land_access::Skill;
+use codex_config::land_access::Skills;
 use codex_config::land_access::Tools;
 use codex_config::land_access::Worker;
 use codex_config::land_access::Workers;
@@ -17,6 +18,7 @@ use codex_config::land_access::instructions::Desktop;
 use codex_config::land_access::instructions::Document;
 use codex_config::land_access::instructions::Library;
 use codex_config::land_access::instructions::Policy;
+use codex_config::land_access::instructions::SKILL_TABLE;
 use codex_config::land_access::instructions::TABLE;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
@@ -181,18 +183,17 @@ fn edit_land(
         );
     }
     if choice.skills != old.skills {
-        set(
-            row,
-            "skills",
-            choice
-                .skills
-                .iter()
-                .map(Skill::name)
-                .collect::<toml_edit::Array>()
-                .into(),
-        );
+        set(row, "skills", skill_array(&choice.skills));
     }
     Ok(())
+}
+
+fn skill_array(skills: &Skills) -> toml_edit::Value {
+    skills
+        .iter()
+        .map(Skill::name)
+        .collect::<toml_edit::Array>()
+        .into()
 }
 
 fn subsection<'a>(
@@ -224,6 +225,29 @@ fn edit_policy(
     before: &Policy,
     after: &Policy,
 ) -> io::Result<()> {
+    if before.skills != after.skills {
+        let page = subsection(doc.as_table_mut(), SKILL_TABLE)?;
+        if before.skills.defaults != after.skills.defaults {
+            set(page, "defaults", skill_array(&after.skills.defaults));
+        }
+        if before.skills.off != after.skills.off {
+            let off = subsection(page, "off")?;
+            for id in before.skills.off.keys() {
+                if !after.skills.off.contains_key(id) {
+                    off.remove(id);
+                }
+            }
+            for (id, excluded) in &after.skills.off {
+                if before.skills.off.get(id) != Some(excluded) {
+                    set(off, id, skill_array(excluded));
+                }
+            }
+        }
+    }
+    let (before, after) = (&before.instructions, &after.instructions);
+    if before == after {
+        return Ok(());
+    }
     let root = subsection(doc.as_table_mut(), TABLE)?;
     if before.defaults != after.defaults {
         set(
@@ -243,15 +267,7 @@ fn edit_policy(
         if a != b {
             let page = subsection(root, mode.key())?;
             if a.skills != b.skills {
-                set(
-                    page,
-                    "skills",
-                    b.skills
-                        .iter()
-                        .map(Skill::name)
-                        .collect::<toml_edit::Array>()
-                        .into(),
-                );
+                set(page, "skills", skill_array(&b.skills));
             }
             if a.instructions != b.instructions {
                 overrides(

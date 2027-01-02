@@ -1,14 +1,15 @@
 # Land access
 
-Open `/lands` on the desktop. Each column is a land, Host or Operator.
+Open `/lands` on the desktop. The columns are lands, Host, Operator and Default.
 Move with the arrows. **Space** or **Enter** changes a cell. **/** filters
 the rows; **Esc** clears the filter. **S** saves the whole draft. **Esc**
 outside the filter discards it. A dash means the cell can't be changed here.
 
 Or edit `~/.config/codex-lands/settings/lands.toml`. Both interfaces use
 this file. Leave section names and IDs alone. Save by atomic rename; a
-syntax error stops publication for every managed land. A bad selection in
-one valid table affects only that land.
+syntax error stops publication for every managed land. A bad land record
+affects only that land. An invalid shared instruction or skill table
+withdraws the instruction library for every audience.
 
 - **Providers** may receive data from existing chats. A switch permits
   a service, even if you have no login for it yet. It neither signs you
@@ -21,13 +22,11 @@ one valid table affects only that land.
   its own credentials and data. Removing a worker stops new calls after
   publication and broker refresh. It does not erase the worker's data.
   Any enabled model in this land may see a worker's results.
-- **Prompt** selects standing instructions. The **Default** column applies
-  to every audience, including future lands. **◉** and **○** inherit on
-  and off. **●** and **·** are explicit choices. **R** restores inheritance.
-- **Skill** selects which personal skills an audience receives. New lands start
-  empty, even with Git. Enable them after creation. Bundled skills and skills
-  in the current project keep their own discovery rules. Removing a skill
-  does not erase it from previous prompts.
+- **Prompt** and **Skill** select standing instructions and personal skills.
+  Turn a row on in **Default** to share it with all managed lands (including
+  future ones), Host and Operator. **◉** and **○** inherit on and off.
+  **●** and **·** are explicit choices. Press **R** on an exception to
+  follow the default again. Bundled and project skills have separate rules.
 
 **+** adds a land. Enter a name and select providers, Depot workers and Git.
 Enter toggles the selected row. Press End, then Enter on **Create land…**.
@@ -96,7 +95,9 @@ The brief and the [Lands manual](manuals/lands.md) are always available.
 Keep each instruction that requires a `$skill` in its own paragraph:
 the publisher omits that paragraph if the skill is not selected.
 
-For example, to share a handbook by default but exclude Host:
+For example, share the handbook and the writing skill by default, except
+in Host. Give Host the drawing skill explicitly and exclude writing from
+the design land:
 
 ~~~toml
 [__instructions]
@@ -107,7 +108,19 @@ skills = ["drawing"]
 
 [__instructions.host.instructions]
 handbook = false
+
+[__skills]
+defaults = ["writing"]
+
+[__skills.off]
+host = ["writing"]
+12abcdef1234567890abcdef = ["writing"]
 ~~~
+
+The existing `skills` lists are explicit inclusions. An empty list
+inherits. Use the installation ID, not the land's display name, in
+`[__skills.off]`. An exclusion wins if both lists name the same skill.
+Installing a new skill alone doesn't select it.
 
 For an initial import, run a reviewed copy of
 `scripts/lands/migrate_instructions.py design 'Writing|Testing' drawing`

@@ -17,6 +17,7 @@ use codex_config::land_access::instructions::Desktop;
 use codex_config::land_access::instructions::Document;
 use codex_config::land_access::instructions::Library;
 use codex_config::land_access::instructions::Policy;
+use codex_config::land_access::instructions::Selection;
 use codex_http_client::disclosure::Scope;
 use crossterm::event::KeyCode;
 use ratatui::buffer::Buffer;
@@ -31,7 +32,7 @@ use ratatui::widgets::Widget;
 use std::collections::BTreeSet;
 use std::io;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Row {
     Provider(usize, &'static str),
     Review,
@@ -72,35 +73,36 @@ struct Column {
 #[derive(Clone, Copy)]
 enum Value {
     On(bool),
-    Inherited(bool),
+    Selection(Selection),
     Review(Tools),
     Locked(&'static str),
 }
 
 impl Value {
-    fn cell(self) -> &'static str {
+    fn labels(self) -> (&'static str, &'static str) {
         match self {
-            Self::On(true) => "●",
-            Self::On(false) => "·",
-            Self::Inherited(true) => "◉",
-            Self::Inherited(false) => "○",
-            Self::Locked(_) => "–",
-            Self::Review(Tools::FullAccess) => "Full",
-            Self::Review(Tools::Guardian) => "Auto",
-            Self::Review(Tools::Ask) => "Ask",
-            Self::Review(Tools::Workspace) => "Work",
-            Self::Review(Tools::ReadOnly) => "Read",
-        }
-    }
-
-    fn description(self) -> &'static str {
-        match self {
-            Self::On(true) => "On",
-            Self::On(false) => "Off",
-            Self::Inherited(true) => "Default: on",
-            Self::Inherited(false) => "Default: off",
-            Self::Review(tools) => preset(tools),
-            Self::Locked(reason) => reason,
+            Self::On(true)
+            | Self::Selection(Selection {
+                choice: Some(true), ..
+            }) => ("●", "On"),
+            Self::On(false)
+            | Self::Selection(Selection {
+                choice: Some(false),
+                ..
+            }) => ("·", "Off"),
+            Self::Selection(cell) if cell.enabled() => ("◉", "Default: on"),
+            Self::Selection(_) => ("○", "Default: off"),
+            Self::Locked(reason) => ("–", reason),
+            Self::Review(tools) => {
+                let cell = match tools {
+                    Tools::FullAccess => "Full",
+                    Tools::Guardian => "Auto",
+                    Tools::Ask => "Ask",
+                    Tools::Workspace => "Work",
+                    Tools::ReadOnly => "Read",
+                };
+                (cell, preset(tools))
+            }
         }
     }
 }
@@ -109,10 +111,17 @@ impl Target {
     fn value(&self, row: &Row, policy: &Policy) -> Value {
         match (self, row) {
             (Self::Unmanaged(reason), _) => Value::Locked(reason),
-            (Self::Defaults, Row::Instruction(doc)) => Value::On(policy.defaults.contains(doc)),
-            (Self::Desktop(mode), Row::Skill(skill)) => {
-                Value::On(policy.desktop(*mode).skills.contains(skill))
+            (Self::Defaults, Row::Instruction(doc)) => {
+                Value::On(policy.instructions.defaults.contains(doc))
             }
+            (Self::Defaults, Row::Skill(skill)) => {
+                Value::On(policy.skills.defaults.contains(skill))
+            }
+            (Self::Desktop(mode), Row::Skill(skill)) => Value::Selection(policy.skills.selection(
+                mode.key(),
+                &policy.instructions.desktop(*mode).skills,
+                skill,
+            )),
             (Self::Land(land), Row::Provider(i, _)) => {
                 if *switches(&mut land.original.ceiling.providers.clone())[*i].1 {
                     Value::On(*switches(&mut land.choice.providers.clone())[*i].1)
@@ -129,52 +138,38 @@ impl Target {
             (Self::Land(land), Row::Skill(skill))
                 if land.original.ceiling.skills.contains(skill) =>
             {
-                Value::On(land.choice.skills.contains(skill))
+                Value::Selection(policy.skills.selection(
+                    &land.choice.id,
+                    &land.choice.skills,
+                    skill,
+                ))
             }
             (Self::Land(_) | Self::Desktop(_), Row::Instruction(doc)) => {
                 let choices = match self {
-                    Self::Land(land) => policy.lands.get(&land.choice.id),
-                    Self::Desktop(mode) => Some(&policy.desktop(*mode).instructions),
+                    Self::Land(land) => policy.instructions.lands.get(&land.choice.id),
+                    Self::Desktop(mode) => Some(&policy.instructions.desktop(*mode).instructions),
                     _ => None,
                 };
-                choices.and_then(|entries| entries.get(doc)).map_or_else(
-                    || Value::Inherited(policy.defaults.contains(doc)),
-                    |value| Value::On(*value),
-                )
+                Value::Selection(policy.instructions.selection(choices, doc))
             }
             _ => Value::Locked("Not available"),
         }
     }
 
     fn toggle(&mut self, row: &Row, policy: &mut Policy, reset: bool) {
-        let value = self.value(row, policy);
-        if matches!(value, Value::Locked(_)) {
-            return;
-        }
-        if let Row::Instruction(doc) = row {
-            let default = policy.defaults.contains(doc);
-            let choices = match self {
-                Self::Defaults => {
-                    if !reset {
-                        flip(&mut policy.defaults, doc);
-                    }
-                    return;
-                }
-                Self::Desktop(mode) => &mut policy.desktop_mut(*mode).instructions,
-                Self::Land(land) => policy.lands.entry(land.choice.id.clone()).or_default(),
-                Self::Unmanaged(_) => return,
-            };
-            if reset || matches!(value, Value::On(v) if v != default) {
-                choices.remove(doc);
-            } else {
-                choices.insert(doc.clone(), !default);
+        match self.value(row, policy) {
+            Value::Locked(_) => return,
+            Value::Selection(cell) => {
+                let choice = if reset { None } else { cell.toggled() };
+                self.set_choice(row, policy, choice);
+                return;
             }
-            return;
-        }
-        if reset {
-            return;
+            _ if reset => return,
+            _ => {}
         }
         match (self, row) {
+            (Self::Defaults, Row::Instruction(doc)) => flip(&mut policy.instructions.defaults, doc),
+            (Self::Defaults, Row::Skill(skill)) => flip(&mut policy.skills.defaults, skill),
             (Self::Land(land), Row::Provider(i, _)) => {
                 let enabled = &mut *switches(&mut land.choice.providers)[*i].1;
                 *enabled = !*enabled;
@@ -189,9 +184,38 @@ impl Target {
                 };
             }
             (Self::Land(land), Row::Worker(worker)) => flip(&mut land.choice.depot, worker),
-            (Self::Land(land), Row::Skill(skill)) => flip(&mut land.choice.skills, skill),
-            (Self::Desktop(mode), Row::Skill(skill)) => {
-                flip(&mut policy.desktop_mut(*mode).skills, skill);
+            _ => {}
+        }
+    }
+
+    fn set_choice(&mut self, row: &Row, policy: &mut Policy, choice: Option<bool>) {
+        match row {
+            Row::Instruction(doc) => {
+                let choices = match self {
+                    Self::Desktop(mode) => &mut policy.instructions.desktop_mut(*mode).instructions,
+                    Self::Land(land) => policy
+                        .instructions
+                        .lands
+                        .entry(land.choice.id.clone())
+                        .or_default(),
+                    _ => return,
+                };
+                if let Some(value) = choice {
+                    choices.insert(doc.clone(), value);
+                } else {
+                    choices.remove(doc);
+                }
+            }
+            Row::Skill(skill) => {
+                let (id, included) = match self {
+                    Self::Land(land) => (land.choice.id.as_str(), &mut land.choice.skills),
+                    Self::Desktop(mode) => (
+                        mode.key(),
+                        &mut policy.instructions.desktop_mut(*mode).skills,
+                    ),
+                    _ => return,
+                };
+                policy.skills.set_choice(id, included, skill, choice);
             }
             _ => {}
         }
@@ -302,16 +326,24 @@ impl Matrix {
                 };
                 let key = &land.choice.id;
                 (land.choice != land.original.effective()
-                    || self.original.lands.get(key) != self.policy.lands.get(key))
-                .then_some((&land.original, &land.choice))
+                    || self.original.instructions.lands.get(key)
+                        != self.policy.instructions.lands.get(key)
+                    || self.original.skills.off.get(key) != self.policy.skills.off.get(key)
+                    || self.original.skills.defaults != self.policy.skills.defaults
+                    || self.original.instructions.defaults != self.policy.instructions.defaults)
+                    .then_some((&land.original, &land.choice))
             })
             .collect()
     }
 
     pub fn save(&self, store: access::Store<'_>) -> io::Result<()> {
         let changes = self.changes();
+        let instruction_edit = self.original != self.policy
+            || changes
+                .iter()
+                .any(|(original, draft)| draft.skills != original.effective().skills);
         let instructions =
-            (self.original != self.policy).then_some((&self.library, &self.original, &self.policy));
+            instruction_edit.then_some((&self.library, &self.original, &self.policy));
         if !changes.is_empty() || instructions.is_some() {
             store.save(&changes, instructions)?;
         }
@@ -323,8 +355,12 @@ impl Matrix {
         if let Some(query) = &mut self.query {
             match key {
                 KeyCode::Esc => {
+                    self.row = self
+                        .visible()
+                        .get(self.row)
+                        .and_then(|selected| self.rows.iter().position(|row| row == *selected))
+                        .unwrap_or_default();
                     self.query = None;
-                    self.row = 0;
                     return Command::Stay;
                 }
                 KeyCode::Backspace => {
@@ -369,9 +405,9 @@ impl Matrix {
                         &mut self.policy,
                         matches!(key, KeyCode::Char('r' | 'R')),
                     );
-                    self.policy
-                        .lands
-                        .retain(|id, row| !row.is_empty() || self.original.lands.contains_key(id));
+                    self.policy.instructions.lands.retain(|id, row| {
+                        !row.is_empty() || self.original.instructions.lands.contains_key(id)
+                    });
                 }
             }
             _ => {}
@@ -456,7 +492,8 @@ impl Matrix {
                 let value = col.target.value(row, &self.policy);
                 let style = match value {
                     _ if active && start + slot == self.col => selection_style().bold(),
-                    Value::On(true) | Value::Inherited(true) => accent_style(),
+                    Value::Selection(cell) if cell.enabled() => accent_style(),
+                    Value::On(true) => accent_style(),
                     Value::Review(_) => Style::default(),
                     _ => secondary_text_style(),
                 };
@@ -465,7 +502,7 @@ impl Matrix {
                     names + slot * pitch,
                     y + 1,
                     pitch,
-                    &format!("{:^pitch$}", value.cell()),
+                    &format!("{:^pitch$}", value.labels().0),
                     style,
                 );
             }
@@ -478,7 +515,7 @@ impl Matrix {
             shown.get(self.row).map_or_else(String::new, |row| {
                 let name = row.labels().1;
                 let cell = column.target.value(row, &self.policy);
-                let value = cell.description();
+                let (_, value) = cell.labels();
                 if matches!(row, Row::Provider(..)) && matches!(cell, Value::On(true)) {
                     return format!(
                         "{} · {name} · {value} · May receive existing chats",

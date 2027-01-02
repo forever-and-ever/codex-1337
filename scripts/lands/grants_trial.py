@@ -307,6 +307,28 @@ model-instructions = true
     assert (current / "router").is_file()
     assert not list((runtime / general / "instructions/skills").iterdir())
     assert "$cad" not in (runtime / general / "instructions/AGENTS.md").read_text()
+    # A new land has an empty list, not an opt-out. Exclusions take
+    # precedence even over a conflicting hand-edited inclusion.
+    inherited = selected.replace('skills = []', 'skills = ["cad"]', 1) + f"""
+[__skills]
+defaults = ["cad"]
+[__skills.off]
+{general} = ["cad"]
+operator = ["cad"]
+"""
+    choice.write_text(inherited)
+    subprocess.run([binary, config], env=env, check=True)
+    for name in (*scopes, "operator"):
+        edition = runtime / name / "instructions"
+        assert (edition / "skills/cad/SKILL.md").is_file() == (name in (limited, "host"))
+        assert ("$cad" in (edition / "AGENTS.md").read_text()) == (name == "host")
+    choice.write_text(inherited.replace("operator =", "invalid_label ="))
+    assert subprocess.run(
+        [binary, config], env=env, capture_output=True, check=False
+    ).returncode
+    assert not (runtime / limited / "instructions").exists()
+    assert not (runtime / "host/instructions").exists()
+    assert (current / "router").is_file()
     choice.write_text(selected.replace("depot = []", 'depot = [".."]', 1))
     assert subprocess.run(
         [binary, config], env=env, capture_output=True, check=False

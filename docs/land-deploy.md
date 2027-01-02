@@ -99,7 +99,9 @@ the preceding snapshot. Keep both releases and any older one still in
 use. A rollback does not undo changes to stored data. Before rolling back
 to a release without Land action review, change any `ask` or `guardian`
 defaults to `workspace` in `lands.toml`. Older workers do not recognize
-the saved `:land-review` preset.
+the saved `:land-review` preset. Publishers predating skill inheritance
+ignore `[__skills]`, including exclusions. Check the explicit `skills`
+lists before rolling back.
 
 Run `python3 -ISB scripts/lands/deploy_trial.py` for an isolated install,
 activation and rollback rehearsal with a recording service manager and

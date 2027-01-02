@@ -126,9 +126,13 @@ struct Installed {
     access: Access,
 }
 
+fn installation_id(id: &str) -> bool {
+    id.len() == 24 && id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 impl Installed {
     fn read(directory: &Path, id: &str) -> io::Result<Self> {
-        if id.len() != 24 || !id.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f')) {
+        if !installation_id(id) {
             return Err(io::Error::other("Invalid land ID"));
         }
         let path = directory.join(format!("{id}.json"));
@@ -230,6 +234,8 @@ impl LandAccess {
         self.choice.providers.intersect(&self.ceiling.providers)
     }
 
+    /// Clip the explicit choices only. The instruction policy resolves
+    /// inheritance before publishing a skill.
     pub fn effective(&self) -> Access {
         Access {
             id: self.choice.id.clone(),

@@ -2,6 +2,10 @@ use super::*;
 use crate::keymap::RuntimeKeymap;
 use codex_app_server_protocol::AskForApproval;
 use codex_app_server_protocol::ThreadStartParams;
+use codex_config::land_access::Settings;
+use codex_config::land_access::instructions::Audience;
+use codex_config::land_access::instructions::Desktop;
+use codex_config::land_access::instructions::Library;
 use crossterm::event::KeyCode;
 use pretty_assertions::assert_eq;
 use serde_json::json;
@@ -23,8 +27,10 @@ fn press(view: &mut Lands<'_>, keys: &[KeyCode]) {
 async fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<()> {
     use KeyCode::Char;
     use KeyCode::Down;
+    use KeyCode::End;
     use KeyCode::Enter;
     use KeyCode::Esc;
+    use KeyCode::Left;
     use KeyCode::Right;
 
     let root = tempfile::tempdir()?;
@@ -111,10 +117,10 @@ skills = []
             Right,
             Right,
             Enter,
-            KeyCode::Left,
-            KeyCode::Left,
-            KeyCode::Left,
-            KeyCode::End,
+            Left,
+            Left,
+            Left,
+            End,
             Enter,
             Right,
             Right,
@@ -124,10 +130,13 @@ skills = []
     );
     let saved = read()?;
     assert_eq!(saved.choice.skills, saved.ceiling.skills);
-    let publication = codex_config::land_access::Settings::read(store.choices)?.instructions()?;
-    assert_eq!(publication.operator.skills, saved.choice.skills);
-    assert!(publication.host.skills.is_empty());
-    assert_eq!(publication.defaults.len(), 1);
+    let publication = Settings::read(store.choices)?.instructions()?;
+    assert_eq!(
+        publication.instructions.operator.skills,
+        saved.choice.skills
+    );
+    assert!(publication.instructions.host.skills.is_empty());
+    assert_eq!(publication.instructions.defaults.len(), 1);
     let contents = fs::read_to_string(&settings)?;
     assert!(contents.contains("# new chats"));
     assert!(contents.contains("[Elsewhere]"));
@@ -215,6 +224,58 @@ skills = []
     assert_eq!(plan["append_after_checks"]["label"], "CAD");
     assert_eq!(read()?, saved);
     assert!(rx.is_empty());
+
+    // Turn CAD on globally, except in Host. Reset Demo's explicit inclusion
+    // after filtering, so that only Operator stays pinned to on.
+    press(
+        &mut view,
+        &[
+            Char('/'),
+            Char('c'),
+            Char('a'),
+            Char('d'),
+            Esc,
+            Right,
+            Right,
+            Right,
+            Enter,
+            Left,
+            Left,
+            Enter,
+            Left,
+            Char('r'),
+            Char('s'),
+        ],
+    );
+    let library = Library::read(store.ceilings)?;
+    let policy = Settings::read(store.choices)?.instructions()?;
+    let demo = read()?;
+    assert!(demo.choice.skills.is_empty());
+    assert_eq!(policy.skills.defaults, library.skills);
+    assert_eq!(
+        policy.project(&library, Audience::Land(&demo)).skills(),
+        &library.skills
+    );
+    let host = Audience::Desktop(Desktop::Host);
+    assert!(policy.project(&library, host).skills().is_empty());
+
+    // An exception survives changing the default. A reset deletes it.
+    press(&mut view, &[End, Enter, Right, Char('r'), Char('s')]);
+    let policy = Settings::read(store.choices)?.instructions()?;
+    assert_eq!(policy.project(&library, host).skills(), &library.skills);
+    assert!(
+        policy
+            .project(&library, Audience::Land(&read()?))
+            .skills()
+            .is_empty()
+    );
+    press(&mut view, &[End, Right, Right, Right, Enter, Char('s')]);
+    let policy = Settings::read(store.choices)?.instructions()?;
+    assert!(policy.skills.defaults.is_empty());
+    assert_eq!(policy.skills.off.keys().collect::<Vec<_>>(), vec![id]);
+    let operator = Audience::Desktop(Desktop::Operator);
+    assert_eq!(policy.project(&library, operator).skills(), &library.skills);
+    assert!(fs::read_to_string(&settings)?.contains("# edited by hand"));
 
     // A tighter ceiling must constrain a saved choice without a second save.
     let mut ceiling = saved.ceiling;

@@ -302,9 +302,15 @@ and its selected personal skill packages. No publication in desktop batch
 jobs. Only the operator supplies personal material. No live pointers to
 the source. Only read access through this route.
 
-Standing choices override defaults by name. Skills require positive
-selection; neither a reference, a default instruction, Git nor a worker
-selects one. Intersect with installed packages before reading payloads.
+For each standing instruction and personal skill independently, the
+audience's explicit choice overrides the shared default. An absent default
+is off. Reset removes the choice. A default change reaches all inheriting
+audiences, including future lands, without copying settings into them.
+Existing skill lists are explicit inclusions. An exclusion wins over an
+inclusion. Bind exceptions to the installation ID or desktop mode.
+
+Neither a reference, an instruction, Git nor a worker selects a skill.
+Intersect with the installed limits and library before reading payloads.
 With that input fixed, changing any other skill in the library leaves the
 edition and new model inputs unchanged. The operator's matrix is not a
 model input. Missing or invalid authority cannot retain a prior selection.

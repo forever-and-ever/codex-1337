@@ -13,8 +13,9 @@ use std::path::Path;
 use std::path::PathBuf;
 use std::sync::OnceLock;
 
-/// Land labels start with a letter. This table cannot also be an installation.
+/// Land labels start with a letter. Neither table can be an installation.
 pub const TABLE: &str = "__instructions";
+pub const SKILL_TABLE: &str = "__skills";
 pub const LOGICAL: &str = "/instructions";
 pub const MODEL: &str = "model-instructions";
 
@@ -136,6 +137,71 @@ impl Library {
 
 pub type Choices = BTreeMap<Document, bool>;
 
+/// An explicit choice can match today's default and still survive its change.
+#[derive(Clone, Copy)]
+pub struct Selection {
+    default: bool,
+    pub choice: Option<bool>,
+}
+
+impl Selection {
+    pub fn enabled(self) -> bool {
+        self.choice.unwrap_or(self.default)
+    }
+
+    pub fn toggled(self) -> Option<bool> {
+        (self.enabled() == self.default).then_some(!self.default)
+    }
+}
+
+/// Keep explicit inclusions in the existing audience lists. A publisher
+/// predating inheritance ignores this table, never an access record.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SkillDefaults {
+    pub defaults: Skills,
+    pub off: BTreeMap<String, Skills>,
+}
+
+impl SkillDefaults {
+    pub fn set_choice(
+        &mut self,
+        id: &str,
+        included: &mut Skills,
+        skill: &Skill,
+        choice: Option<bool>,
+    ) {
+        if choice == Some(true) {
+            included.insert(skill.clone());
+        } else {
+            included.remove(skill);
+        }
+        if choice == Some(false) {
+            self.off
+                .entry(id.to_owned())
+                .or_default()
+                .insert(skill.clone());
+        } else if let Some(off) = self.off.get_mut(id) {
+            off.remove(skill);
+            if off.is_empty() {
+                self.off.remove(id);
+            }
+        }
+    }
+
+    pub fn selection(&self, id: &str, included: &Skills, skill: &Skill) -> Selection {
+        let excluded = self.off.get(id).is_some_and(|names| names.contains(skill));
+        Selection {
+            default: self.defaults.contains(skill),
+            choice: if excluded {
+                Some(false)
+            } else {
+                included.contains(skill).then_some(true)
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct DesktopChoices {
@@ -145,29 +211,52 @@ pub struct DesktopChoices {
 
 #[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
 #[serde(default, deny_unknown_fields)]
-pub struct Policy {
+pub struct Instructions {
     pub defaults: BTreeSet<Document>,
     pub host: DesktopChoices,
     pub operator: DesktopChoices,
     pub lands: BTreeMap<String, Choices>,
 }
 
+/// Both tables belong to the same settings snapshot.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct Policy {
+    pub instructions: Instructions,
+    pub skills: SkillDefaults,
+}
+
 impl Settings {
     pub fn instructions(&self) -> io::Result<Policy> {
+        let mut skills: SkillDefaults = self.policy_table(SKILL_TABLE)?;
+        if skills.off.keys().any(|id| {
+            !super::installation_id(id) && !Desktop::ALL.iter().any(|mode| mode.key() == id)
+        }) {
+            return Err(io::Error::other(
+                "Use an installation ID, host or operator in [__skills.off]",
+            ));
+        }
+        skills.off.retain(|_, excluded| !excluded.is_empty());
+        Ok(Policy {
+            instructions: self.policy_table(TABLE)?,
+            skills,
+        })
+    }
+
+    fn policy_table<T: serde::de::DeserializeOwned + Default>(&self, name: &str) -> io::Result<T> {
         self.tables
-            .get(TABLE)
+            .get(name)
             .cloned()
             .map(|table| {
                 table
                     .try_into()
-                    .map_err(|_| io::Error::other("Check [__instructions] in lands.toml"))
+                    .map_err(|_| io::Error::other(format!("Check [{name}] in lands.toml")))
             })
             .transpose()
             .map(Option::unwrap_or_default)
     }
 }
 
-impl Policy {
+impl Instructions {
     pub fn desktop(&self, mode: Desktop) -> &DesktopChoices {
         match mode {
             Desktop::Host => &self.host,
@@ -182,32 +271,46 @@ impl Policy {
         }
     }
 
-    pub fn enabled(&self, choices: Option<&Choices>, doc: &Document) -> bool {
-        choices
-            .and_then(|row| row.get(doc))
-            .copied()
-            .unwrap_or_else(|| self.defaults.contains(doc))
+    pub fn selection(&self, choices: Option<&Choices>, doc: &Document) -> Selection {
+        Selection {
+            default: self.defaults.contains(doc),
+            choice: choices.and_then(|row| row.get(doc)).copied(),
+        }
     }
+}
 
+impl Policy {
     pub fn project(&self, library: &Library, audience: Audience<'_>) -> Edition {
-        let (row, skills) = match audience {
+        let (id, row, included) = match audience {
             Audience::Land(land) => (
-                self.lands.get(&land.ceiling.id),
-                &land.choice.skills & &land.ceiling.skills,
+                land.ceiling.id.as_str(),
+                self.instructions.lands.get(&land.ceiling.id),
+                &land.choice.skills,
             ),
             Audience::Desktop(mode) => {
-                let choice = self.desktop(mode);
-                (Some(&choice.instructions), choice.skills.clone())
+                let choice = self.instructions.desktop(mode);
+                (mode.key(), Some(&choice.instructions), &choice.skills)
             }
         };
         Edition {
             documents: library
                 .documents
                 .iter()
-                .filter(|doc| self.enabled(row, doc))
+                .filter(|doc| self.instructions.selection(row, doc).enabled())
                 .cloned()
                 .collect(),
-            skills: &library.skills & &skills,
+            skills: library
+                .skills
+                .iter()
+                .filter(|skill| {
+                    let admitted = match audience {
+                        Audience::Land(land) => land.ceiling.skills.contains(*skill),
+                        Audience::Desktop(_) => true,
+                    };
+                    admitted && self.skills.selection(id, included, skill).enabled()
+                })
+                .cloned()
+                .collect(),
         }
     }
 }
