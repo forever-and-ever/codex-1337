@@ -95,6 +95,13 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
                         methods.lock().unwrap().push(request.method.clone());
                         let result = match request.method.as_str() {
                             "initialize" => initialize.clone(),
+                            "fs/readDirectory" => {
+                                ensure!(request.params.as_ref().unwrap()["path"] == json!(cwd));
+                                json!({"entries": [
+                                    {"fileName": "other-folder", "isDirectory": true, "isFile": false},
+                                    {"fileName": "server-only", "isDirectory": true, "isFile": false}
+                                ]})
+                            }
                             "fs/getMetadata" => json!({
                                 "isDirectory": true, "isFile": false, "isSymlink": false,
                                 "createdAtMs": 0, "modifiedAtMs": 0
@@ -199,7 +206,7 @@ async fn connected_trust_cancellation_and_acceptance_control_task_creation() -> 
             "state=blocked:app=codex:kind=permission:id=startup/trust",
             "state=clear:id=startup/trust",
         ];
-        let directory_picker = "Filter folders or enter an absolute path";
+        let directory_picker = "▷ server-only/";
         let mut consent_count = 0;
         for (step, (expected, input)) in [
             (prompt, b"\x1b".as_slice()),

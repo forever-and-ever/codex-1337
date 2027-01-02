@@ -257,6 +257,7 @@ mod connectors;
 mod constructor;
 mod dynamic_activity;
 mod empty_state_policy;
+pub(crate) mod file_browser;
 mod glint;
 pub(crate) mod host_access;
 mod lands;

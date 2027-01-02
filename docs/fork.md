@@ -281,13 +281,17 @@ different path or filesystem, it adds `exec: <environment>:<path>`; `/pwd`
 prints both full paths. An SSH connection does not by itself select
 a separate executor. A command's own `workdir` changes neither display.
 
-`Ctrl+N` opens a directory picker for the active connection (named in the
-picker). Highlight a known directory or type an absolute path. `Tab` browses
-its folders, `../` goes up, and `Esc` returns to known directories.
-`Enter` selects a folder after the backend checks it. Highlighting a row
-on another host does not switch the active connection. Open a task on
-that host first to create another one there. Navigation shortcuts are
-listed under `?`.
+`Ctrl+N` in Agents or Resume opens the active host's folder tree. To create
+a task on another host, open a conversation there first. Highlighting its
+row does not switch connections.
+
+Use `↑` and `↓` to move. `→` opens a folder in place or moves to its first
+child. `←` folds it or moves to its parent. You can also click the triangles.
+`Tab` browses from the highlighted folder. `Backspace` at an empty filter
+goes up a directory. `Alt+.` toggles hidden entries.
+
+Type to filter the open branches or paste an absolute path. `Enter` chooses
+the folder after the host checks it. `Esc` clears the filter or cancels.
 
 A draft in an existing conversation stays with that conversation. Send or clear
 a draft that has no thread yet before switching backends; there would otherwise
@@ -698,9 +702,10 @@ list; **D** denies it. **F** adds a note to either answer. If you're typing
 or another menu is open, the request waits until the prompt is free.
 **Esc** leaves a reminder by the prompt; use `/access` to reopen it.
 
-- **Enter** replaces a path. Type or paste it, or press **Tab** to browse.
-  **→** opens a folder in place, **←** folds it or selects its parent.
-  **Enter** picks the path for review. Choose the real location, not a symlink.
+- **Enter** replaces a path. Type or paste it, or press **Tab** to browse
+  desktop files and folders. **→** opens a folder in place. **←** folds it
+  or selects its parent. **Enter** picks the path for review. Choose the
+  real location, not a symlink.
 - **Space** switches between read-only `[r]` and read/write `[rw]`.
   Requests start read/write unless the agent asks for less. **Del** drops
   a request row; **U** undoes it. Dropping a row never revokes access.

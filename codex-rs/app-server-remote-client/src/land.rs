@@ -151,6 +151,10 @@ pub fn installations() -> Option<&'static [SshAlias]> {
 }
 
 impl SshAlias {
+    pub fn land_directory(&self) -> Option<&'static AbsolutePathBuf> {
+        Some(&ROUTES.get()?.by_id.get(self)?.directory)
+    }
+
     /// Unlike SSH labels and connection slots, installation IDs stay bound
     /// to the same recipient across renderer replacements.
     pub fn land_socket_name(&self) -> Option<String> {
