@@ -21,9 +21,11 @@ fn press(view: &mut Lands<'_>, keys: &[KeyCode]) {
 
 #[tokio::test]
 async fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::Result<()> {
+    use KeyCode::Char;
     use KeyCode::Down;
     use KeyCode::Enter;
     use KeyCode::Esc;
+    use KeyCode::Right;
 
     let root = tempfile::tempdir()?;
     let store = access::Store {
@@ -37,6 +39,8 @@ async fn desktop_edits_are_bound_to_one_installation_and_one_snapshot() -> io::R
     let file = format!("{id}.json");
     fs::create_dir_all(store.ceilings.join("skills/cad"))?;
     fs::write(store.ceilings.join("skills/cad/SKILL.md"), "CAD")?;
+    fs::create_dir_all(store.ceilings.join("instructions"))?;
+    fs::write(store.ceilings.join("instructions/common.md"), "Shared.")?;
     fs::create_dir(store.choices)?;
     fs::write(
         store.ceilings.join(&file),
@@ -57,7 +61,7 @@ skills = []
 "#
     );
     fs::write(&settings, &initial)?;
-    let read = || LandAccess::read(store.ceilings, store.choices, id);
+    let read = || codex_config::land_access::LandAccess::read(store.ceilings, store.choices, id);
     let old = read()?;
     let (tx, rx) = unbounded_channel();
     let mut view = Lands::new(
@@ -81,7 +85,9 @@ skills = []
     assert_eq!(params.permissions.as_deref(), Some(":danger-full-access"));
     assert_eq!(params.approval_policy, Some(AskForApproval::Never));
 
-    press(&mut view, &[Enter, Enter, Esc]);
+    press(&mut view, &[Enter, Esc]);
+    assert!(view.is_complete());
+    view.home(None);
     assert_eq!(read()?, old);
     fs::write(
         &settings,
@@ -91,11 +97,37 @@ skills = []
     press(
         &mut view,
         &[
-            Enter, Enter, Down, Down, Enter, Down, Enter, Down, Enter, Down, Enter,
+            Enter,
+            Down,
+            Enter,
+            Down,
+            Down,
+            Enter,
+            Down,
+            Enter,
+            Down,
+            Right,
+            Enter,
+            Right,
+            Right,
+            Enter,
+            KeyCode::Left,
+            KeyCode::Left,
+            KeyCode::Left,
+            KeyCode::End,
+            Enter,
+            Right,
+            Right,
+            Enter,
+            Char('s'),
         ],
     );
     let saved = read()?;
     assert_eq!(saved.choice.skills, saved.ceiling.skills);
+    let publication = codex_config::land_access::Settings::read(store.choices)?.instructions()?;
+    assert_eq!(publication.operator.skills, saved.choice.skills);
+    assert!(publication.host.skills.is_empty());
+    assert_eq!(publication.defaults.len(), 1);
     let contents = fs::read_to_string(&settings)?;
     assert!(contents.contains("# new chats"));
     assert!(contents.contains("[Elsewhere]"));
@@ -110,7 +142,7 @@ skills = []
     assert!(saved.choice.providers.openrouter);
     assert!(saved.choice.depot.is_empty());
     assert!(!saved.choice.providers.claude);
-    assert!(store.save(&old, &old.choice).is_err());
+    assert!(store.save(&[(&old, &old.choice)], None).is_err());
     assert_eq!(read()?, saved);
     params.ambient_permissions = false;
     store.apply(id, &mut params)?;
@@ -125,19 +157,19 @@ skills = []
     );
     let mut auto = saved.choice.clone();
     auto.tools = Tools::Guardian;
-    store.save(&saved, &auto)?;
+    store.save(&[(&saved, &auto)], None)?;
     store.apply(id, &mut params)?;
     assert_eq!(params.permissions.as_deref(), Some(":land-review"));
     assert_eq!(
         params.approvals_reviewer,
         Some(codex_app_server_protocol::ApprovalsReviewer::AutoReview)
     );
-    store.save(&read()?, &saved.choice)?;
+    store.save(&[(&read()?, &saved.choice)], None)?;
 
     for name in ["jira_at_home", "mail"] {
         fs::create_dir_all(store.ceilings.join("depot").join(name))?;
     }
-    press(&mut view, &[Down, Enter]);
+    press(&mut view, &[Char('+')]);
     assert!(view.handle_paste("CAD".into()));
     press(
         &mut view,
@@ -172,7 +204,7 @@ skills = []
     opener.shutdown().await?;
     tokio::time::timeout(std::time::Duration::from_secs(2), redraw.recv()).await?;
     assert!(view.pre_draw_tick(Instant::now()));
-    assert!(matches!(view.page, Page::Roster));
+    assert!(matches!(view.page, Page::Matrix(_)));
     let plan = provision::land_plan(&serde_json::to_vec(&roster)?, &request)?;
     assert_eq!(plan["git"]["mode"], "developer");
     assert_eq!(plan["initial_access"]["depot"], json!(["jira_at_home"]));
@@ -195,6 +227,6 @@ skills = []
     store.apply(id, &mut params)?;
     assert_eq!(params.permissions.as_deref(), Some(":workspace"));
     assert_eq!(read()?.providers(&old.choice.providers), ceiling.providers);
-    assert!(store.save(&old, &old.choice).is_err());
+    assert!(store.save(&[(&old, &old.choice)], None).is_err());
     Ok(())
 }

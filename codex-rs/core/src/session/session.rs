@@ -951,7 +951,9 @@ impl Session {
                     .clone()
                     .unwrap_or(BaseInstructionsProvenance::Custom),
             )
-        } else if let Some(inherited_base_instructions) = initial_history.get_base_instructions() {
+        } else if let Some(inherited_base_instructions) =
+            crate::host_files::publication::historical_base(&initial_history)
+        {
             let BaseInstructions { text, provenance } = inherited_base_instructions;
             provenance.or_else(|| {
                 (text == render_model_instructions(&model_info)).then(|| {
@@ -1064,7 +1066,7 @@ impl Session {
                     || forked_from_id.is_some(),
                 "Missing Host fork origin"
             );
-            codex_host_access::attach(
+            codex_host_access::attach_with_instructions(
                 config.codex_home.as_path(),
                 &thread_id.to_string(),
                 parent_thread_id
@@ -1072,6 +1074,7 @@ impl Session {
                     .map(|id| id.to_string())
                     .as_deref(),
                 matches!(&initial_history, InitialHistory::Resumed(_)),
+                codex_config::land_access::instructions::desktop(),
             )?;
         }
         let required_cyber_access_programs =

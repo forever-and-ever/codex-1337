@@ -12,6 +12,12 @@ use codex_config::land_access::Skill;
 use codex_config::land_access::Tools;
 use codex_config::land_access::Worker;
 use codex_config::land_access::Workers;
+use codex_config::land_access::instructions::Choices;
+use codex_config::land_access::instructions::Desktop;
+use codex_config::land_access::instructions::Document;
+use codex_config::land_access::instructions::Library;
+use codex_config::land_access::instructions::Policy;
+use codex_config::land_access::instructions::TABLE;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_DANGER_FULL_ACCESS;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_READ_ONLY;
 use codex_protocol::models::BUILT_IN_PERMISSION_PROFILE_WORKSPACE;
@@ -82,79 +88,30 @@ impl Store<'_> {
         }
     }
 
-    pub(crate) fn save(self, snapshot: &LandAccess, choice: &Access) -> io::Result<()> {
+    pub(crate) fn save(
+        self,
+        changes: &[(&LandAccess, &Access)],
+        instructions: Option<(&Library, &Policy, &Policy)>,
+    ) -> io::Result<()> {
         let directory = File::open(self.choices)?;
         directory.try_lock().map_err(io::Error::from)?;
         let path = self.choices.join(FILE);
         let settings = Settings::read(self.choices)?;
-        if settings.access(self.ceilings, &snapshot.ceiling.id)? != *snapshot {
-            return Err(io::Error::other("Access changed. Reopen /lands."));
-        }
-        if choice.id != snapshot.ceiling.id
-            || choice.tools > snapshot.ceiling.tools
-            || !choice.depot.is_subset(&snapshot.ceiling.depot)
-            || !choice.skills.is_subset(&snapshot.ceiling.skills)
-            || choice.providers.intersect(&snapshot.ceiling.providers) != choice.providers
-        {
-            return Err(io::Error::other("Outside the installed limits"));
-        }
-
         let mut doc = settings
             .source()
             .parse::<toml_edit::DocumentMut>()
             .map_err(|_| io::Error::other("Check lands.toml"))?;
-        let row = doc
-            .get_mut(&snapshot.label)
-            .and_then(toml_edit::Item::as_table_like_mut)
-            .ok_or_else(|| io::Error::other("Check the land section in lands.toml"))?;
-        let old = &snapshot.choice;
-        if choice.providers != old.providers {
-            let scope = row
-                .get_mut("providers")
-                .and_then(toml_edit::Item::as_table_like_mut)
-                .ok_or_else(|| io::Error::other("Check providers in lands.toml"))?;
-            for (key, value) in [
-                ("chatgpt", choice.providers.chatgpt),
-                ("claude", choice.providers.claude),
-                ("openrouter", choice.providers.openrouter),
-            ] {
-                set(scope, key, value.into());
+        for &(before, after) in changes {
+            if settings.access(self.ceilings, &before.ceiling.id)? != *before {
+                return Err(io::Error::other("Access changed. Reopen /lands."));
             }
+            edit_land(&mut doc, before, after)?;
         }
-        if choice.tools != old.tools {
-            set(
-                row,
-                "tools",
-                toml::Value::try_from(choice.tools)
-                    .map_err(io::Error::other)?
-                    .as_str()
-                    .ok_or_else(|| io::Error::other("Invalid permissions preset"))?
-                    .into(),
-            );
-        }
-        if choice.depot != old.depot {
-            set(
-                row,
-                "depot",
-                choice
-                    .depot
-                    .iter()
-                    .map(Worker::name)
-                    .collect::<toml_edit::Array>()
-                    .into(),
-            );
-        }
-        if choice.skills != old.skills {
-            set(
-                row,
-                "skills",
-                choice
-                    .skills
-                    .iter()
-                    .map(Skill::name)
-                    .collect::<toml_edit::Array>()
-                    .into(),
-            );
+        if let Some((library, before, after)) = instructions {
+            if settings.instructions()? != *before || Library::read(self.ceilings)? != *library {
+                return Err(io::Error::other("Instructions changed. Reopen /lands."));
+            }
+            edit_policy(&mut doc, before, after)?;
         }
         let file = NamedTempFile::new_in(self.choices)?;
         file.as_file().write_all(doc.to_string().as_bytes())?;
@@ -166,6 +123,153 @@ impl Store<'_> {
         directory.sync_all()?;
         Ok(())
     }
+}
+
+fn edit_land(
+    doc: &mut toml_edit::DocumentMut,
+    snapshot: &LandAccess,
+    choice: &Access,
+) -> io::Result<()> {
+    if choice.id != snapshot.ceiling.id
+        || choice.tools > snapshot.ceiling.tools
+        || !choice.depot.is_subset(&snapshot.ceiling.depot)
+        || !choice.skills.is_subset(&snapshot.ceiling.skills)
+        || choice.providers.intersect(&snapshot.ceiling.providers) != choice.providers
+    {
+        return Err(io::Error::other("Outside the installed limits"));
+    }
+
+    let row = doc
+        .get_mut(&snapshot.label)
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .ok_or_else(|| io::Error::other("Check the land section in lands.toml"))?;
+    let old = &snapshot.effective();
+    if choice.providers != old.providers {
+        let scope = row
+            .get_mut("providers")
+            .and_then(toml_edit::Item::as_table_like_mut)
+            .ok_or_else(|| io::Error::other("Check providers in lands.toml"))?;
+        for (key, value) in [
+            ("chatgpt", choice.providers.chatgpt),
+            ("claude", choice.providers.claude),
+            ("openrouter", choice.providers.openrouter),
+        ] {
+            set(scope, key, value.into());
+        }
+    }
+    if choice.tools != old.tools {
+        set(
+            row,
+            "tools",
+            toml::Value::try_from(choice.tools)
+                .map_err(io::Error::other)?
+                .as_str()
+                .ok_or_else(|| io::Error::other("Invalid permissions preset"))?
+                .into(),
+        );
+    }
+    if choice.depot != old.depot {
+        set(
+            row,
+            "depot",
+            choice
+                .depot
+                .iter()
+                .map(Worker::name)
+                .collect::<toml_edit::Array>()
+                .into(),
+        );
+    }
+    if choice.skills != old.skills {
+        set(
+            row,
+            "skills",
+            choice
+                .skills
+                .iter()
+                .map(Skill::name)
+                .collect::<toml_edit::Array>()
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn subsection<'a>(
+    parent: &'a mut dyn toml_edit::TableLike,
+    key: &str,
+) -> io::Result<&'a mut dyn toml_edit::TableLike> {
+    if !parent.contains_key(key) {
+        parent.insert(key, toml_edit::Item::Table(toml_edit::Table::new()));
+    }
+    parent
+        .get_mut(key)
+        .and_then(toml_edit::Item::as_table_like_mut)
+        .ok_or_else(|| io::Error::other("Invalid instruction table"))
+}
+
+fn overrides(row: &mut dyn toml_edit::TableLike, before: &Choices, after: &Choices) {
+    for name in before.keys().filter(|name| !after.contains_key(name)) {
+        row.remove(name.name());
+    }
+    for (name, value) in after {
+        if before.get(name) != Some(value) {
+            set(row, name.name(), (*value).into());
+        }
+    }
+}
+
+fn edit_policy(
+    doc: &mut toml_edit::DocumentMut,
+    before: &Policy,
+    after: &Policy,
+) -> io::Result<()> {
+    let root = subsection(doc.as_table_mut(), TABLE)?;
+    if before.defaults != after.defaults {
+        set(
+            root,
+            "defaults",
+            after
+                .defaults
+                .iter()
+                .map(Document::name)
+                .collect::<toml_edit::Array>()
+                .into(),
+        );
+    }
+    for mode in Desktop::ALL {
+        let a = before.desktop(mode);
+        let b = after.desktop(mode);
+        if a != b {
+            let page = subsection(root, mode.key())?;
+            if a.skills != b.skills {
+                set(
+                    page,
+                    "skills",
+                    b.skills
+                        .iter()
+                        .map(Skill::name)
+                        .collect::<toml_edit::Array>()
+                        .into(),
+                );
+            }
+            if a.instructions != b.instructions {
+                overrides(
+                    subsection(page, "instructions")?,
+                    &a.instructions,
+                    &b.instructions,
+                );
+            }
+        }
+    }
+    for (id, choices) in &after.lands {
+        let empty = Choices::default();
+        let old = before.lands.get(id).unwrap_or(&empty);
+        if choices != old {
+            overrides(subsection(subsection(root, "lands")?, id)?, old, choices);
+        }
+    }
+    Ok(())
 }
 
 fn set(row: &mut dyn toml_edit::TableLike, key: &str, mut value: toml_edit::Value) {

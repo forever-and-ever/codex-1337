@@ -256,7 +256,17 @@ impl ToolExecutor<ToolInvocation> for FileTool {
             ),
             Self::Read => (
                 "Read a file in the current view (up to 64 KiB).",
-                BTreeMap::from([("path".into(), path())]),
+                BTreeMap::from([(
+                    "path".into(),
+                    JsonSchema::string(Some(
+                        if codex_config::land_access::instructions::desktop().is_some() {
+                            "Path inside /files, /work or /instructions (read only)"
+                        } else {
+                            "Path inside /files or /work"
+                        }
+                        .into(),
+                    )),
+                )]),
                 vec!["path".into()],
             ),
             Self::Save => (

@@ -538,7 +538,6 @@ sandbox_mode = "workspace-write"
 cli_auth_credentials_store = "file"
 mcp_oauth_credentials_store = "file"
 daybreak = false
-model_instructions_file = "{home}/.codex/model-instructions.md"
 
 [features]
 multi_agent_v2 = true

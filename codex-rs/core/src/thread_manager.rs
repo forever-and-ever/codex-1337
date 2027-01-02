@@ -3094,6 +3094,13 @@ impl ThreadManagerState {
                     SessionIsolation::Inherit
                 }
             });
+        // TELOS(land-controller): record an ordinary chat before Host removes
+        // inherited extensions. A reviewer is isolated in its own right.
+        if isolation == SessionIsolation::Inherit
+            && let Some(audience) = crate::host_files::publication::Audience::current()
+        {
+            thread_extension_init.insert(audience);
+        }
         let isolation = if crate::host_files::active() && isolation == SessionIsolation::Inherit {
             SessionIsolation::Isolated
         } else {

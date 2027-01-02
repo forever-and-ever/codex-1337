@@ -10,6 +10,16 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+pub mod instructions;
+
+fn package_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Tools {
@@ -92,12 +102,7 @@ impl TryFrom<String> for Skill {
     type Error = &'static str;
 
     fn try_from(name: String) -> Result<Self, Self::Error> {
-        if name.is_empty()
-            || name.len() > 64
-            || !name
-                .bytes()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-        {
+        if !package_name(&name) {
             return Err("Invalid personal skill name");
         }
         Ok(Self(name))
@@ -140,29 +145,10 @@ impl Installed {
         if installed.access.id != id || installed.label.eq_ignore_ascii_case("host") {
             return Err(io::Error::other("Check the installed land identity"));
         }
-        let library = directory.join("skills");
-        if library.try_exists()? {
-            for entry in fs::read_dir(library)? {
-                let entry = entry?;
-                if entry.file_type()?.is_dir()
-                    && !entry.file_name().as_encoded_bytes().starts_with(b".")
-                    && entry
-                        .path()
-                        .join("SKILL.md")
-                        .symlink_metadata()
-                        .is_ok_and(|m| m.is_file())
-                {
-                    let name = entry
-                        .file_name()
-                        .into_string()
-                        .map_err(|_| io::Error::other("Invalid skill folder"))?;
-                    installed
-                        .access
-                        .skills
-                        .insert(Skill::try_from(name).map_err(io::Error::other)?);
-                }
-            }
-        }
+        installed
+            .access
+            .skills
+            .extend(instructions::installed_skills(directory)?);
         Ok(installed)
     }
 }
@@ -217,12 +203,9 @@ impl Settings {
     }
 }
 
-/// The channel supplies a stable directory outside its rotating credential
-/// generations. Host and standalone installations keep their own user roots.
+/// The installed skill root never depends on which conversation is open.
 pub fn managed_skills() -> Option<&'static Path> {
-    let current = codex_http_client::disclosure::grant_directory()?;
-    (current == Path::new("/etc/codex-grants/current"))
-        .then_some(Path::new("/etc/codex-grants/skills"))
+    instructions::managed().then_some(Path::new("/instructions/skills"))
 }
 
 /// Publishers supply their own policy as a final, independent ceiling.

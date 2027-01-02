@@ -50,13 +50,6 @@ pub(crate) fn capture(
     source: &SessionSource,
     instructions: &mut SessionInstructions,
 ) -> Result<(Arc<ToolPolicy>, Option<ToolPolicyCeiling>), CodexErr> {
-    // TELOS(host-file-view): a controller read is not a model input.
-    if crate::host_files::active() {
-        *instructions = SessionInstructions {
-            project_snapshot: Some(Arc::default()),
-            ..SessionInstructions::default()
-        };
-    }
     let mut policy = init.remove::<ToolPolicy>().unwrap_or_else(|| {
         // Older reviewer rollouts predate the explicit startup policy.
         if crate::guardian::is_basic_session_source(source) {

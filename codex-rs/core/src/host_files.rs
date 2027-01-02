@@ -3,6 +3,8 @@
 use crate::config::Config;
 use codex_user_input::ResolvedUserInput;
 
+pub(crate) mod publication;
+
 pub(crate) fn active() -> bool {
     codex_install_context::host_session::active() || codex_host_access::governed()
 }

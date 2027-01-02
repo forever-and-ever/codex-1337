@@ -1,13 +1,20 @@
 //! The operator's timer is the only renewal owner. Workers see a read-only
 //! projection in a private mount, never the refresh store or another audience.
 use codex_config::land_access::Settings;
-use codex_config::land_access::Skills;
+#[path = "codex-land-grants/instructions.rs"]
+mod instructions;
+
 use codex_config::land_access::Workers;
+use codex_config::land_access::instructions::Audience;
+use codex_config::land_access::instructions::Desktop;
+use codex_config::land_access::instructions::Library;
 use codex_config::loader::land_preferences::Subscription;
+use instructions::Target;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::path::PathBuf;
@@ -283,7 +290,6 @@ fn project_worker(source: &Path, target: &Path, previous: &Path) -> Result<()> {
 
 struct Publication {
     workers: Workers,
-    skills: Skills,
     library: PathBuf,
 }
 
@@ -291,7 +297,7 @@ struct Publication {
 /// an invalid entry must never expose a partial directory or a link target.
 type SkillTree = BTreeMap<PathBuf, (bool, Vec<u8>)>;
 
-fn skill_files(source: &Path) -> Result<SkillTree> {
+fn tree(source: &Path) -> Result<SkillTree> {
     ensure!(source.symlink_metadata()?.is_dir());
     let mut files = BTreeMap::new();
     let mut todo = vec![source.to_owned()];
@@ -302,7 +308,7 @@ fn skill_files(source: &Path) -> Result<SkillTree> {
             if metadata.is_dir() {
                 todo.push(entry.path());
             } else {
-                ensure!(metadata.is_file());
+                ensure!(metadata.is_file() && metadata.nlink() == 1);
                 files.insert(
                     entry.path().strip_prefix(source)?.to_owned(),
                     (
@@ -313,11 +319,10 @@ fn skill_files(source: &Path) -> Result<SkillTree> {
             }
         }
     }
-    ensure!(files.contains_key(Path::new("SKILL.md")));
     Ok(files)
 }
 
-fn snapshot_skill(parent: &Path, destination: &Path, files: SkillTree) -> Result<()> {
+fn snapshot_tree(parent: &Path, destination: &Path, files: SkillTree) -> Result<()> {
     let stage = tempfile::Builder::new()
         .prefix(".skill-")
         .tempdir_in(parent)?;
@@ -344,39 +349,6 @@ fn snapshot_skill(parent: &Path, destination: &Path, files: SkillTree) -> Result
 }
 
 impl Publication {
-    /// Skill loaders canonicalize their roots. Keep skill paths stable across
-    /// credential rotation, and never rewrite an unchanged snapshot.
-    fn publish_skills(&self, directory: &Path) -> Result<()> {
-        let root = directory.join("skills");
-        fs::create_dir_all(&root)?;
-        ensure!(root.symlink_metadata()?.is_dir());
-        fs::set_permissions(&root, fs::Permissions::from_mode(0o755))?;
-        let mut missing = self.skills.clone();
-        let mut complete = true;
-        for entry in fs::read_dir(&root)? {
-            let entry = entry?;
-            let name = entry.file_name();
-            let retained = self.skills.iter().find(|skill| name == skill.name());
-            if let Some(skill) = retained
-                && let Ok(wanted) = skill_files(&self.library.join("skills").join(skill.name()))
-                && skill_files(&entry.path()).is_ok_and(|active| active == wanted)
-            {
-                missing.remove(skill);
-                continue;
-            }
-            fs::remove_dir_all(entry.path())?;
-        }
-        for skill in missing {
-            let source = self.library.join("skills").join(skill.name());
-            let target = root.join(skill.name());
-            complete &= skill_files(&source)
-                .and_then(|files| snapshot_skill(directory, &target, files))
-                .is_ok();
-        }
-        ensure!(complete, "Incomplete skill publication");
-        Ok(())
-    }
-
     fn project(&self, stage: &Path, previous: &Path) -> Result<bool> {
         let depot = stage.join("depot");
         fs::create_dir(&depot)?;
@@ -426,35 +398,63 @@ async fn publish() -> Result<()> {
     let operator = std::env::home_dir().context("Missing operator home")?;
     let ceilings = operator.join(".config/codex-lands/access");
     let choices = Settings::read(&operator.join(".config/codex-lands/settings"));
+    let library = Library::read(&ceilings);
+    let instructions = choices
+        .as_ref()
+        .ok()
+        .and_then(|settings| settings.instructions().ok());
+    let edition = |audience: Audience<'_>| {
+        instructions
+            .as_ref()
+            .zip(library.as_ref().ok())
+            .map(|(policy, inventory)| policy.project(inventory, audience))
+    };
     let mut selected = BTreeMap::new();
     let mut complete = true;
     for (id, scope) in &mut policy.installations {
         if id == "host" {
             ensure!(scope.valid_for_host());
-        } else {
-            ensure!(id.len() == 24 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
-            let access = choices
-                .as_ref()
-                .ok()
-                .and_then(|doc| doc.access(&ceilings, id).ok());
-            let (workers, skills) = if let Some(access) = access {
-                *scope = access.providers(scope);
-                let effective = access.effective();
-                (effective.depot, effective.skills)
-            } else {
-                *scope = Scope::default();
-                complete = false;
-                (Workers::new(), Skills::new())
-            };
-            selected.insert(
-                id.clone(),
-                Publication {
-                    workers,
-                    skills,
-                    library: ceilings.clone(),
-                },
-            );
+            for mode in Desktop::ALL {
+                complete &= instructions::replace(
+                    &root,
+                    &ceilings,
+                    &Target::Desktop(mode),
+                    edition(Audience::Desktop(mode)),
+                )
+                .is_ok();
+            }
+            continue;
         }
+        ensure!(id.len() == 24 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
+        let access = choices
+            .as_ref()
+            .ok()
+            .and_then(|doc| doc.access(&ceilings, id).ok());
+        let label = access.as_ref().map_or("", |land| &land.label);
+        complete &= instructions::replace(
+            &root,
+            &ceilings,
+            &Target::Land { id, label },
+            access
+                .as_ref()
+                .and_then(|land| edition(Audience::Land(land))),
+        )
+        .is_ok();
+        let workers = if let Some(access) = access {
+            *scope = access.providers(scope);
+            access.effective().depot
+        } else {
+            *scope = Scope::default();
+            complete = false;
+            Workers::new()
+        };
+        selected.insert(
+            id.clone(),
+            Publication {
+                workers,
+                library: ceilings.clone(),
+            },
+        );
     }
     let pool = Pool::load(&policy.codex_home, &policy).await?;
     for (id, scope) in &policy.installations {
@@ -464,9 +464,6 @@ async fn publish() -> Result<()> {
         fs::set_permissions(&directory, fs::Permissions::from_mode(0o755))?;
         let publication = selected.get(id);
         complete &= pool.publish(&directory, scope, publication)?;
-        if let Some(land) = publication {
-            complete &= land.publish_skills(&directory).is_ok();
-        }
     }
     ensure!(complete, "Incomplete land publication");
     Ok(())
@@ -478,7 +475,7 @@ async fn main() -> std::process::ExitCode {
         std::process::ExitCode::SUCCESS
     } else {
         eprintln!(
-            "Could not renew land grants. Check policies, worker snapshots and saved logins."
+            "Could not renew land grants. Check policies, instructions, worker snapshots and saved logins."
         );
         std::process::ExitCode::FAILURE
     }

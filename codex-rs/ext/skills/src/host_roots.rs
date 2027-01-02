@@ -70,6 +70,13 @@ pub(crate) async fn resolve_skill_roots<'a>(
 ) -> Vec<HostSkillRoot<'a>> {
     let home_dir =
         home_dir().and_then(|path| AbsolutePathBuf::from_absolute_path_checked(path).ok());
+    if let Some(root) = codex_config::land_access::instructions::desktop() {
+        return AbsolutePathBuf::from_absolute_path_checked(root.join("skills"))
+            .ok()
+            .into_iter()
+            .map(|path| HostSkillRoot::host(path, SkillScope::User, host))
+            .collect();
+    }
     resolve_skill_roots_with_home_dir(
         repository_file_system,
         host,

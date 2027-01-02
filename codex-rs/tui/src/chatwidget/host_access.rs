@@ -181,6 +181,7 @@ enum Action {
     Accept,
     Browse,
     Pick(usize),
+    Navigate(usize, bool),
 }
 
 enum Update {
@@ -188,6 +189,7 @@ enum Update {
     Review(Review),
     Selected(Draft, usize),
     Browse(Box<Picker>),
+    Expanded(picker::Branch),
     Details(Vec<String>),
     Committed,
 }
@@ -273,6 +275,11 @@ impl Editor {
                 self.selected = index;
                 self.draft = Some(draft);
                 self.page = Page::List;
+            }
+            Ok(Update::Expanded(branch)) => {
+                if let Page::Browse(_, picker) = &mut self.page {
+                    picker.expand(branch);
+                }
             }
             Ok(Update::Browse(picker)) => match std::mem::replace(&mut self.page, Page::List) {
                 Page::Path(entry) | Page::Browse(entry, _) => {
@@ -428,12 +435,25 @@ impl Editor {
                     });
                 }
             }
+            Action::Navigate(index, right) => {
+                if let Page::Browse(_, picker) = &mut self.page
+                    && let Some((dir, depth)) = picker.navigate(index, right)
+                {
+                    if depth == 0 {
+                        self.browse(dir);
+                    } else {
+                        self.run(WorkKind::Inspect, move || {
+                            Ok(Update::Expanded(picker::Branch::read(dir, depth)?))
+                        });
+                    }
+                }
+            }
             Action::Pick(index) => {
                 if let Page::Browse(_, picker) = &self.page
                     && let Some(item) = picker.item(index)
                 {
                     let path = item.path.clone();
-                    if item.enter {
+                    if item.kind == picker::Kind::Parent {
                         self.browse(path);
                     } else {
                         self.select_path(path);
@@ -636,12 +656,8 @@ impl BottomPaneView for Editor {
             (Page::Details { .. }, Char('s')) => Action::Stop,
             (Page::Details { .. }, Char('?') | Enter) | (Page::Browse(_, _), Tab) => Action::Back,
             (Page::Browse(_, picker), Enter) => Action::Pick(picker.index),
-            (Page::Browse(_, picker), Backspace | Left) => {
-                if let Some(dir) = picker.dir.parent() {
-                    self.browse(dir.to_owned());
-                }
-                return;
-            }
+            (Page::Browse(_, picker), Backspace | Left) => Action::Navigate(picker.index, false),
+            (Page::Browse(_, picker), KeyCode::Right) => Action::Navigate(picker.index, true),
             _ => return,
         };
         self.act(action);

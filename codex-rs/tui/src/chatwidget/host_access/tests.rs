@@ -375,8 +375,22 @@ async fn host_files_decide_only_the_displayed_selection() -> Result<()> {
     assert!(manual.contains("Desktop path"));
     ui.chat.handle_paste(dir.path().display().to_string());
     fs::write(dir.path().join("second.txt"), "second")?;
+    fs::create_dir_all(dir.path().join("branch/twig"))?;
+    fs::write(dir.path().join("branch/twig/leaf.txt"), "leaf")?;
     ui.key(Tab);
     ui.wait("Choose this folder").await;
+    for c in "branch".chars() {
+        ui.key(Char(c));
+    }
+    ui.key(Right);
+    ui.wait("▷ twig/").await;
+    ui.click("▷ twig/");
+    ui.wait("leaf.txt").await;
+    ui.key(Left);
+    assert!(!ui.render().contains("leaf.txt"));
+    ui.key(Left);
+    ui.key(Left);
+    assert!(!ui.render().contains("twig/"));
     for c in "sec".chars() {
         ui.key(Char(c));
     }

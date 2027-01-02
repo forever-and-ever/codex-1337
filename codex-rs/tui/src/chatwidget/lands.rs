@@ -2,8 +2,10 @@
 use crate::controller::provision::Action;
 use crate::controller::provision::Receipt;
 use crate::tui::FrameRequester;
-use codex_config::land_access::Skills;
+mod matrix;
+use crate::bottom_pane::ViewPresentation;
 use codex_config::land_access::Workers;
+use matrix::Matrix;
 use std::time::Instant;
 use tokio::sync::oneshot::error::TryRecvError;
 
@@ -29,8 +31,6 @@ use crate::keymap::ListKeymap;
 use crate::render::renderable::Renderable;
 use codex_app_server_client::SshAlias;
 use codex_app_server_client::land;
-use codex_config::land_access::Access;
-use codex_config::land_access::LandAccess;
 use codex_config::land_access::Tools;
 use codex_http_client::disclosure::Scope;
 use crossterm::event::KeyEvent;
@@ -105,7 +105,9 @@ struct Catalog<'a> {
 }
 
 enum Page {
-    Roster,
+    Matrix(Box<Matrix>),
+    Closed,
+    Error(String),
     Name,
     Waiting {
         action: Action,
@@ -118,11 +120,6 @@ enum Page {
     Add {
         request: Request,
         available: Workers,
-    },
-    Edit {
-        index: usize,
-        original: LandAccess,
-        choice: Access,
     },
 }
 
@@ -168,7 +165,6 @@ fn form(
     mut ceiling: Scope,
     option: SelectionItem,
     depot: (&Workers, &Workers),
-    skills: Option<(&Skills, &Skills)>,
     save: &str,
 ) -> SelectionViewParams {
     let mut items: Vec<_> = switches(&mut providers)
@@ -198,16 +194,6 @@ fn form(
         };
         row(format!("Depot · {}: {status}", worker.name()))
     }));
-    if let Some((available, selected)) = skills {
-        items.extend(available.iter().map(|skill| {
-            let status = if selected.contains(skill) {
-                "On"
-            } else {
-                "Off"
-            };
-            row(format!("Skill · {}: {status}", skill.name()))
-        }));
-    }
     items.push(SelectionItem {
         require_explicit_confirmation: true,
         ..row(save)
@@ -221,41 +207,13 @@ fn form(
 }
 
 impl Catalog<'_> {
-    fn roster(&self) -> SelectionViewParams {
-        let mut items: Vec<_> = self
-            .lands
-            .iter()
-            .map(|land| {
-                let mut item = row(land.label);
-                item.is_disabled = true;
-                let description = match land.local_id.map(|id| self.store.load(id)) {
-                    None => "Remote · read only".into(),
-                    Some(Err(_)) => "Check access files".into(),
-                    Some(Ok(None)) => "No access policy".into(),
-                    Some(Ok(Some(access))) => {
-                        item.is_disabled = false;
-                        let mut effective = access.effective();
-                        let names = switches(&mut effective.providers)
-                            .into_iter()
-                            .filter_map(|(name, enabled)| (*enabled).then_some(name))
-                            .collect::<Vec<_>>();
-                        let providers = if names.is_empty() {
-                            "No providers".into()
-                        } else {
-                            names.join(", ")
-                        };
-                        format!("{providers} · {}", preset(effective.tools))
-                    }
-                };
-                item.description = Some(description);
-                item
-            })
-            .collect();
-        items.push(row("Add land"));
-        SelectionViewParams {
-            title: Some("Lands".into()),
-            items,
-            ..SelectionViewParams::picker()
+    fn home(&self, notice: Option<String>) -> Page {
+        match Matrix::load(self) {
+            Ok(mut matrix) => {
+                matrix.notice = notice;
+                Page::Matrix(Box::new(matrix))
+            }
+            Err(e) => Page::Error(format!("Could not load land access: {e}")),
         }
     }
 
@@ -289,7 +247,12 @@ impl Catalog<'_> {
 
     fn params(&self, page: &Page) -> SelectionViewParams {
         match page {
-            Page::Roster => self.roster(),
+            Page::Matrix(_) | Page::Closed => SelectionViewParams::picker(),
+            Page::Error(error) => SelectionViewParams {
+                title: Some("Lands".into()),
+                items: vec![row(error)],
+                ..SelectionViewParams::picker()
+            },
             Page::Name => self.name(),
             Page::Waiting { action, .. } => SelectionViewParams {
                 title: Some(match action {
@@ -334,7 +297,6 @@ impl Catalog<'_> {
                         Git::Developer => "Git: Developer · shared repo login, own signing key",
                     }),
                     (available, &request.depot),
-                    None,
                     "Create land…",
                 );
                 params.subtitle =
@@ -343,45 +305,19 @@ impl Catalog<'_> {
                 params.require_full_confirmation = false;
                 params
             }
-            Page::Edit {
-                index,
-                original,
-                choice,
-            } => {
-                let mut params = form(
-                    format!("Land access · {}", self.lands[*index].label),
-                    choice.providers.clone(),
-                    original.ceiling.providers.clone(),
-                    SelectionItem {
-                        is_disabled: original.ceiling.tools == Tools::ReadOnly,
-                        ..row(match choice.tools {
-                            Tools::FullAccess => {
-                                "New chats: Full Access inside this land".to_owned()
-                            }
-                            tools => format!("New chats: {}", preset(tools)),
-                        })
-                    },
-                    (&original.ceiling.depot, &choice.depot),
-                    Some((&original.ceiling.skills, &choice.skills)),
-                    "Save access",
-                );
-                params.subtitle = Some(
-                    "Enabled providers may receive existing chats. Logins are separate.".into(),
-                );
-                params
-            }
         }
     }
 }
 
 impl<'a> Lands<'a> {
     fn new(catalog: Catalog<'a>, tx: AppEventSender, keys: ListKeymap) -> Self {
-        let mut params = catalog.roster();
+        let page = catalog.home(None);
+        let mut params = catalog.params(&page);
         params.footer_hint = Some(picker_hint_line_for_keymap(&keys));
         let picker = ListSelectionView::new(params, tx.clone(), keys.clone());
         Self {
             catalog,
-            page: Page::Roster,
+            page,
             picker,
             tx,
             keys,
@@ -399,12 +335,8 @@ impl<'a> Lands<'a> {
     }
 
     fn home(&mut self, notice: Option<String>) {
-        let index = match self.page {
-            Page::Edit { index, .. } => index,
-            _ => self.catalog.lands.len(),
-        };
-        self.page = Page::Roster;
-        self.rebuild(index, notice);
+        self.page = self.catalog.home(notice);
+        self.rebuild(0, None);
     }
 
     fn submit(&mut self, action: Action) {
@@ -414,7 +346,7 @@ impl<'a> Lands<'a> {
     }
 
     fn finish(&mut self, reply: io::Result<Receipt>) {
-        let Page::Waiting { action, .. } = std::mem::replace(&mut self.page, Page::Roster) else {
+        let Page::Waiting { action, .. } = std::mem::replace(&mut self.page, Page::Closed) else {
             return;
         };
         let message = match (&action, reply) {
@@ -460,25 +392,9 @@ impl<'a> Lands<'a> {
 
     fn select(&mut self, selected: usize) -> io::Result<()> {
         let focus = match (&mut self.page, selected) {
-            (Page::Roster, index) => {
-                self.page = if let Some(land) = self.catalog.lands.get(index) {
-                    let Some(id) = land.local_id else {
-                        return Ok(());
-                    };
-                    let original = self
-                        .catalog
-                        .store
-                        .load(id)?
-                        .ok_or_else(|| io::Error::other("Land no longer managed"))?;
-                    Page::Edit {
-                        index,
-                        choice: original.effective(),
-                        original,
-                    }
-                } else {
-                    Page::Name
-                };
-                0
+            (Page::Matrix(_) | Page::Closed | Page::Error(_), _) => {
+                self.page = Page::Closed;
+                return Ok(());
             }
             (Page::Name, _) => {
                 let name = self.picker.search_query().unwrap_or_default();
@@ -494,26 +410,6 @@ impl<'a> Lands<'a> {
                     },
                 };
                 0
-            }
-            (
-                Page::Edit {
-                    original, choice, ..
-                },
-                index,
-            ) if index
-                == WORKERS + original.ceiling.depot.len() + original.ceiling.skills.len() =>
-            {
-                self.catalog.store.save(original, choice)?;
-                let notice = if choice.providers == original.choice.providers
-                    && choice.depot == original.choice.depot
-                    && choice.skills == original.choice.skills
-                {
-                    "Saved."
-                } else {
-                    "Saved. Grants and skills update at the next publication."
-                };
-                self.home(Some(notice.into()));
-                return Ok(());
             }
             (Page::Add { request, available }, index) if index == WORKERS + available.len() => {
                 let action = Action::Create(request.clone());
@@ -532,21 +428,6 @@ impl<'a> Lands<'a> {
                 self.home(None);
                 return Ok(());
             }
-            (
-                Page::Edit {
-                    original, choice, ..
-                },
-                OPTION,
-            ) => {
-                choice.tools = match (original.ceiling.tools, choice.tools) {
-                    (Tools::FullAccess, Tools::FullAccess) => Tools::Ask,
-                    (Tools::FullAccess, Tools::Ask) => Tools::Guardian,
-                    (Tools::FullAccess, _) => Tools::FullAccess,
-                    (Tools::Workspace, Tools::ReadOnly) => Tools::Workspace,
-                    _ => Tools::ReadOnly,
-                };
-                selected
-            }
             (Page::Add { request, .. }, OPTION) => {
                 request.git = match request.git {
                     Git::None => Git::Developer,
@@ -555,36 +436,7 @@ impl<'a> Lands<'a> {
                 selected
             }
             (
-                Page::Edit {
-                    original, choice, ..
-                },
-                index,
-            ) if index >= WORKERS + original.ceiling.depot.len() => {
-                if let Some(skill) = original
-                    .ceiling
-                    .skills
-                    .iter()
-                    .nth(index - WORKERS - original.ceiling.depot.len())
-                    && !choice.skills.remove(skill)
-                {
-                    choice.skills.insert(skill.clone());
-                }
-                selected
-            }
-            (
-                Page::Edit {
-                    original:
-                        LandAccess {
-                            ceiling:
-                                Access {
-                                    depot: available, ..
-                                },
-                            ..
-                        },
-                    choice: Access { depot, .. },
-                    ..
-                }
-                | Page::Add {
+                Page::Add {
                     request: Request { depot, .. },
                     available,
                 },
@@ -598,11 +450,7 @@ impl<'a> Lands<'a> {
                 selected
             }
             (
-                Page::Edit {
-                    choice: Access { providers, .. },
-                    ..
-                }
-                | Page::Add {
+                Page::Add {
                     request: Request { providers, .. },
                     ..
                 },
@@ -620,7 +468,14 @@ impl<'a> Lands<'a> {
 }
 
 impl BottomPaneView for Lands<'_> {
+    fn presentation(&self) -> ViewPresentation {
+        ViewPresentation::Centered
+    }
+
     fn keymap_contexts(&self) -> KeymapContextSet {
+        if matches!(self.page, Page::Matrix(_)) {
+            return KeymapContextSet::raw_key_capture();
+        }
         self.picker.keymap_contexts()
     }
 
@@ -645,8 +500,30 @@ impl BottomPaneView for Lands<'_> {
         if key.kind != KeyEventKind::Press {
             return;
         }
+        if let Page::Matrix(view) = &mut self.page {
+            if !key
+                .modifiers
+                .difference(crossterm::event::KeyModifiers::SHIFT)
+                .is_empty()
+            {
+                return;
+            }
+            match view.key(key.code) {
+                matrix::Command::Close => self.page = Page::Closed,
+                matrix::Command::Stay => {}
+                matrix::Command::Save => match view.save(self.catalog.store) {
+                    Ok(()) => self.home(Some("Saved. Publication pending.".into())),
+                    Err(e) => view.notice = Some(e.to_string()),
+                },
+                matrix::Command::Add => {
+                    self.page = Page::Name;
+                    self.rebuild(0, None);
+                }
+            }
+            return;
+        }
         self.picker.handle_key_event(key);
-        if self.picker.is_complete() && !matches!(self.page, Page::Roster) {
+        if self.picker.is_complete() && !matches!(self.page, Page::Error(_)) {
             self.home(None);
         } else if let Some(selected) = self.picker.take_last_selected_index()
             && let Err(error) = self.select(selected)
@@ -656,7 +533,7 @@ impl BottomPaneView for Lands<'_> {
     }
 
     fn handle_paste(&mut self, pasted: String) -> bool {
-        self.picker.handle_paste(pasted)
+        !matches!(self.page, Page::Matrix(_)) && self.picker.handle_paste(pasted)
     }
 
     fn prefer_esc_to_handle_key_event(&self) -> bool {
@@ -668,20 +545,32 @@ impl BottomPaneView for Lands<'_> {
     }
 
     fn is_complete(&self) -> bool {
-        self.picker.is_complete()
+        matches!(self.page, Page::Closed) || self.picker.is_complete()
     }
 }
 
 impl Renderable for Lands<'_> {
     fn desired_height(&self, width: u16) -> u16 {
-        self.picker.desired_height(width)
+        if let Page::Matrix(view) = &self.page {
+            view.height()
+        } else {
+            self.picker.desired_height(width)
+        }
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
-        self.picker.render(area, buf);
+        if let Page::Matrix(view) = &self.page {
+            view.draw(area, buf);
+        } else {
+            self.picker.render(area, buf);
+        }
     }
 
     fn cursor_pos(&self, area: Rect) -> Option<(u16, u16)> {
-        self.picker.cursor_pos(area)
+        if matches!(self.page, Page::Matrix(_)) {
+            None
+        } else {
+            self.picker.cursor_pos(area)
+        }
     }
 }

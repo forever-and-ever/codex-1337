@@ -4,12 +4,16 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
+import io
 import json
 import os
 import subprocess
 import tempfile
 import time
+from contextlib import redirect_stdout
 from pathlib import Path
+
+from migrate_instructions import preview
 
 
 def chat(user: str, revision: int) -> dict[str, object]:
@@ -97,6 +101,58 @@ providers = {{ chatgpt = true, claude = true, openrouter = true }}
 depot = ["notes"]
 skills = {json.dumps(["cad"] if name == general else [])}
 """)
+    # Drive the same desktop preview, settings edit and publisher as an upgrade.
+    desktop = root / ".codex"
+    desktop.mkdir()
+    (desktop / "AGENTS.override.md").write_text(
+        "## Notes\nShared.\n\nRead $cad.\n\n## Private\nNever distribute."
+    )
+    (desktop / "model-instructions.md").write_text("Base.")
+    roster = []
+    for key, user in [(general, "codex"), (limited, "codex-design")]:
+        roster.append(
+            {
+                "id": key,
+                "label": key,
+                "address": "local",
+                "directory": f"/home/{user}/work",
+            }
+        )
+        folder = root / "views" / user / ".codex"
+        folder.mkdir(parents=True)
+        (folder / "AGENTS.md").write_text(f"## Notes\nOld.\n\n## Private\n{user} only.")
+        if key == general:
+            (folder / "model-instructions.md").write_text("Previous.")
+    (ceilings.parent / "controller.json").write_text(json.dumps(roster))
+    output = io.StringIO()
+    with redirect_stdout(output):
+        plan = preview(root, root / "views", general, "Notes", ["cad", "absent"])
+    assert "Never distribute." not in output.getvalue()
+    assert "-Old." in output.getvalue() and "+Shared." in output.getvalue()
+    assert plan.addition.count('skills = ["cad"]') == 2
+    choice.write_text(plan.before + "\n# concurrent edit\n")
+    try:
+        plan.install(ceilings.parent)
+    except ValueError as e:
+        assert "Selections changed" in str(e)
+    else:
+        raise AssertionError("replaced a newer selection")
+    assert not (ceilings / "instructions").exists()
+    choice.write_text(plan.before)
+    plan.install(ceilings.parent)
+    (ceilings / "environments/host.md").write_text("Host only.")
+    choice.write_text(
+        choice.read_text().replace(
+            '[__instructions.host]\nskills = ["cad"]',
+            "[__instructions.host]\nskills = []",
+        )
+        + f"""
+[__instructions.lands.{limited}]
+doctrine = false
+[__instructions.operator.instructions]
+model-instructions = true
+"""
+    )
     (library / "catalog.toml").write_text("schema = 1\n")
     (library / "server").write_bytes(b"notes")
     manifest = {"binary_sha256": hashlib.sha256(b"notes").hexdigest()}
@@ -123,6 +179,12 @@ skills = {json.dumps(["cad"] if name == general else [])}
     )
     for revision in [1, 2]:
         if revision == 2:
+            # Neither the name nor the invalid payload of an unselected package
+            # should affect even the inode of an unchanged edition.
+            ignored = ceilings / "skills/unselected"
+            ignored.mkdir()
+            (ignored / "SKILL.md").write_text("Never selected")
+            (ignored / "link").symlink_to(home / "auth.json")
             scopes["host"]["chatgpt"] = True
             policy = json.loads(config.read_bytes())
             policy["installations"] = scopes
@@ -148,11 +210,31 @@ skills = {json.dumps(["cad"] if name == general else [])}
         assert original == (home / "auth.json").read_text()
         assert unrelated.is_dir()
         assert len(list((runtime / general).glob("generation-*"))) == 2
+        for name in (*scopes, "operator"):
+            edition = runtime / name / "instructions"
+            files = [p for p in edition.rglob("*") if p.is_file()]
+            assert all(not p.stat().st_mode & 0o222 for p in files)
+            assert not (edition / "skills/unselected").exists()
+            assert (edition / "skills/cad").exists() == (name in (general, "operator"))
+            assert (edition / "model-instructions.md").exists() == (
+                name in (general, "operator")
+            )
+            assert "codex-land-move" in (edition / "manuals/lands.md").read_text()
+            assert ("Host only." in (edition / "environment.md").read_text()) == (
+                name == "host"
+            )
+            body = (edition / "AGENTS.md").read_text()
+            environment = (edition / "environment.md").read_text()
+            assert ("codex only." in environment) == (name == general)
+            assert ("codex-design only." in environment) == (name == limited)
+            assert "Never distribute." not in body + environment
+            assert ("Shared." in body) == (name != limited)
+            assert ("$cad" in body) == (name in (general, "operator"))
         for name, scope in scopes.items():
             path = runtime / name / "current"
             worker = path / "depot/notes/server"
             if name == general:
-                published = runtime / general / "skills/cad"
+                published = runtime / general / "instructions/skills/cad"
                 assert (published / "SKILL.md").read_text() == "Curve"
                 assert os.access(published / "scripts/run", os.X_OK)
                 if revision == 1:
@@ -177,7 +259,9 @@ skills = {json.dumps(["cad"] if name == general else [])}
                 document = json.loads((path / "auth.json").read_text())
                 assert set(document["wrangler_accounts"]) == {"primary:workspace"}
                 if revision == 1:
-                    second = auth["wrangler_accounts"]["second:workspace"]
+                    second = json.loads(original)["wrangler_accounts"][
+                        "second:workspace"
+                    ]
                     assert (
                         document["tokens"]["access_token"]
                         == second["tokens"]["access_token"]
@@ -221,7 +305,8 @@ skills = {json.dumps(["cad"] if name == general else [])}
     assert not (current / "auth.json").exists()
     assert not list((current / "depot").iterdir())
     assert (current / "router").is_file()
-    assert not list((runtime / general / "skills").iterdir())
+    assert not list((runtime / general / "instructions/skills").iterdir())
+    assert "$cad" not in (runtime / general / "instructions/AGENTS.md").read_text()
     choice.write_text(selected.replace("depot = []", 'depot = [".."]', 1))
     assert subprocess.run(
         [binary, config], env=env, capture_output=True, check=False
@@ -232,13 +317,13 @@ skills = {json.dumps(["cad"] if name == general else [])}
     assert subprocess.run(
         [binary, config], env=env, capture_output=True, check=False
     ).returncode
-    assert not list((runtime / general / "skills").iterdir())
+    assert not (runtime / general / "instructions").exists()
     choice.write_text(selected.replace("skills = []", 'skills = ["cad"]', 1))
     (skill / "link").symlink_to(home / "auth.json")
     assert subprocess.run(
         [binary, config], env=env, capture_output=True, check=False
     ).returncode
-    assert not list((runtime / general / "skills").iterdir())
+    assert not (runtime / general / "instructions").exists()
     assert (current / "router").is_file()
     choice.write_text(selected)
     scopes["host"]["claude"] = True

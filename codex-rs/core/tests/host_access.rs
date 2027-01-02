@@ -35,7 +35,25 @@ async fn governed_host_wire_and_replay() -> Result<()> {
     let missing = sample.path().join("alternate.service");
     let shown = format!("/files{}", unit.display());
     fs::write(sample.path().join("other.service"), "NOT_SHARED")?;
-    codex_host_access::attach(home.path(), &uuid::Uuid::new_v4().to_string(), None, false)?;
+    let mode = codex_config::land_access::instructions::Desktop::Host;
+    let root = mode.directory(home.path());
+    let skill = root.join("skills/workflow");
+    fs::create_dir_all(&skill)?;
+    fs::write(
+        skill.join("SKILL.md"),
+        "---\nname: workflow\ndescription: Published workflow\n---\nLAZY_BODY",
+    )?;
+    fs::write(root.join("AGENTS.md"), "COMMON_DOCTRINE")?;
+    fs::write(root.join("environment.md"), "HOST_ORIENTATION")?;
+    fs::write(home.path().join("AGENTS.override.md"), "NOT_SHARED")?;
+    mode.install(home.path())?;
+    codex_host_access::attach_with_instructions(
+        home.path(),
+        &uuid::Uuid::new_v4().to_string(),
+        None,
+        false,
+        Some(&root),
+    )?;
     for (marker, start, next) in [
         (
             "PRIVATE_A",
@@ -48,6 +66,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             PermissionProfile::Disabled,
         ),
     ] {
+        fs::write(root.join("model-instructions.md"), "PUBLISHED_MODEL")?;
         fs::write(home.path().join("AGENTS.md"), marker)?;
         fs::write(&unit, "[Service]\nExecStart=/usr/bin/false\n")?;
         let mut builder = test_codex()
@@ -70,7 +89,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
                 ev_completed(id),
             ])
         };
-        let probe = json!({"command": "python3 -c 'import os,pathlib; p,=pathlib.Path(\"/files\").rglob(\"example.service\"); print(os.access(p,os.W_OK))'"});
+        let probe = json!({"command": "set -e; test \"$(cat /instructions/AGENTS.md)\" = COMMON_DOCTRINE; test ! -w /instructions/AGENTS.md; test -f /instructions/skills/workflow/SKILL.md; python3 -c 'import os,pathlib; p,=pathlib.Path(\"/files\").rglob(\"example.service\"); print(os.access(p,os.W_OK))'"});
         let save = json!({"path":shown, "text":"updated"});
         let batch = mount_sse_sequence(&server, vec![
             sse(vec![ev_response_created("a"), ev_function_call("list", "list_access", "{}"), ev_completed("a")]),
@@ -91,7 +110,8 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             call("supplied-install", "apply_system_changes", json!({"changes":[]})),
             sse(vec![ev_response_created("d"), ev_assistant_message("summary", "The service exits unsuccessfully."), ev_completed("d")]),
             sse(vec![ev_response_created("e"), ev_completed("e")]),
-            sse(vec![ev_response_created("refresh"), ev_assistant_message("digest","Summary of approved service."), ev_completed("refresh")]),
+            sse(vec![ev_response_created("refresh"), json!({"type":"response.output_item.done","item":{"type":"compaction","encrypted_content":"SERVICE_CHECKPOINT"}}), ev_completed("refresh")]),
+            sse(vec![ev_response_created("fresh"), ev_assistant_message("next","Ready."), ev_completed("fresh")]),
         ]).await;
         let first = builder.build(&server).await?;
         fs::write(first.cwd.path().join("AGENTS.md"), marker)?;
@@ -139,13 +159,29 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         assert_eq!(child.review()?.family(), family.review()?.family());
         assert_eq!(child.handles()?, family.handles()?);
         fork.thread.shutdown_and_wait().await?;
+        fs::remove_file(root.join("model-instructions.md"))?;
         let resumed = builder.restart(&server, &first).await?;
         resumed.submit_text_turn("Summarize.").await?;
         resumed.codex.submit(Op::Compact).await?;
-        wait_for_event(&resumed.codex, |ev| matches!(ev, EventMsg::TurnComplete(_))).await;
+        wait_for_event(&resumed.codex, |ev| match ev {
+            EventMsg::TurnComplete(turn) => {
+                assert!(turn.error.is_none(), "compaction failed: {:?}", turn.error);
+                true
+            }
+            _ => false,
+        })
+        .await;
+        resumed.submit_text_turn("Continue.").await?;
         resumed.codex.shutdown_and_wait().await?;
         let requests = batch.requests();
-        assert_eq!(requests.len(), 19);
+        assert_eq!(requests.len(), 20);
+        // The old window keeps an immutable prefix. The next one must
+        // rebuild from the publication, not the old session metadata.
+        assert!(requests[0].instructions_text().contains("PUBLISHED_MODEL"));
+        assert!(!requests[18].body_contains_text("PUBLISHED_MODEL"));
+        assert!(requests[19].body_contains_text("SERVICE_CHECKPOINT"));
+        assert!(!requests[19].body_contains_text("PUBLISHED_MODEL"));
+        assert!(requests[19].body_contains_text("COMMON_DOCTRINE"));
         let output = |id: &str| {
             batch
                 .function_call_output_text(id)
@@ -174,8 +210,20 @@ async fn governed_host_wire_and_replay() -> Result<()> {
         for (i, request) in requests.iter().enumerate() {
             let body = request.body_json();
             let encoded = body.to_string();
+            if i == 0 {
+                for published in [
+                    "COMMON_DOCTRINE",
+                    "HOST_ORIENTATION",
+                    "PUBLISHED_MODEL",
+                    "Published workflow",
+                    "/instructions/skills",
+                ] {
+                    assert!(encoded.contains(published), "missing {published}");
+                }
+            }
             for secret in [
                 marker,
+                "LAZY_BODY",
                 "NOT_SHARED",
                 home.path().to_str().context("home")?,
                 first.cwd.path().to_str().context("cwd")?,
@@ -183,7 +231,7 @@ async fn governed_host_wire_and_replay() -> Result<()> {
             ] {
                 assert!(!encoded.contains(secret), "unexpected input {secret}");
             }
-            if i + 1 == requests.len() {
+            if i == 18 {
                 continue;
             }
             let tools = body["tools"].as_array().context("no tools")?;

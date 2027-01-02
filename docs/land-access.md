@@ -1,8 +1,9 @@
 # Land access
 
-Open `/lands` on the desktop and choose a land. Enter toggles a provider,
-Depot worker or personal skill. **New chats** cycles through Full Access,
-Ask me and Approve for me. End, Enter saves. Esc discards.
+Open `/lands` on the desktop. Each column is a land, Host or Operator.
+Move with the arrows. **Space** or **Enter** changes a cell. **/** filters
+the rows; **Esc** clears the filter. **S** saves the whole draft. **Esc**
+outside the filter discards it. A dash means the cell can't be changed here.
 
 Or edit `~/.config/codex-lands/settings/lands.toml`. Both interfaces use
 this file. Leave section names and IDs alone. Save by atomic rename; a
@@ -20,12 +21,15 @@ one valid table affects only that land.
   its own credentials and data. Removing a worker stops new calls after
   publication and broker refresh. It does not erase the worker's data.
   Any enabled model in this land may see a worker's results.
-- **Skills** selects which personal skills a land receives. New lands start
+- **Prompt** selects standing instructions. The **Default** column applies
+  to every audience, including future lands. **◉** and **○** inherit on
+  and off. **●** and **·** are explicit choices. **R** restores inheritance.
+- **Skill** selects which personal skills an audience receives. New lands start
   empty, even with Git. Enable them after creation. Bundled skills and skills
   in the current project keep their own discovery rules. Removing a skill
   does not erase it from previous prompts.
 
-**Add land** → enter a name → select providers, Depot workers and Git.
+**+** adds a land. Enter a name and select providers, Depot workers and Git.
 Enter toggles the selected row. Press End, then Enter on **Create land…**.
 Review the desktop prompt. Approval creates an empty workspace, not a
 copy of the current chat. Choose **Open** to work there in a new window.
@@ -67,8 +71,8 @@ skills = ["cad"]
 
 Install only reviewed skill directories at `access/skills/NAME`. Use
 regular files, including `SKILL.md`, not links back to a checkout.
-Publication delivers only the selected snapshots. Host keeps its own
-skills. For programmatic writes, lock the settings directory and replace
+Publication delivers only the selected snapshots. For programmatic
+writes, lock the settings directory and replace
 the file atomically. Keep both directories private to the operator.
 
 Use `ask`, `guardian` or `full-access` for the default. An old `read-only`
@@ -80,6 +84,42 @@ publisher. It selects credentials and workers only within both records
 and its own policy. A missing or invalid record withdraws that land's
 grants. To recover, correct the records and republish. Host uses its
 own fixed policy.
+
+### Instructions
+
+Put shared Markdown in `access/instructions/NAME.md` and an audience's
+own brief in `access/environments/ID.md` (installation ID, `host` or
+`operator`). Use plain files, not links. The publisher joins selected
+documents by name into `/instructions/AGENTS.md`. One name is reserved:
+`model-instructions.md` replaces the model's base prompt when selected.
+The brief and the [Lands manual](manuals/lands.md) are always available.
+Keep each instruction that requires a `$skill` in its own paragraph:
+the publisher omits that paragraph if the skill is not selected.
+
+For example, to share a handbook by default but exclude Host:
+
+~~~toml
+[__instructions]
+defaults = ["handbook"]
+
+[__instructions.host]
+skills = ["drawing"]
+
+[__instructions.host.instructions]
+handbook = false
+~~~
+
+For an initial import, run a reviewed copy of
+`scripts/lands/migrate_instructions.py design 'Writing|Testing' drawing`
+on the desktop. This previews the named desktop sections, differences
+from the reference land and the other local profiles, and initial skills
+for Host and Operator. It uses the read-only backup views. Review every
+destination before typing `publish`. The originals stay in place. Edit
+the published sources under `access/` afterward.
+
+Changes take effect at publication. Start a fresh chat to see the new
+prompt without earlier context. A running command can retain its snapshot.
+Desktop batch jobs get no instruction library.
 
 ### Depot
 

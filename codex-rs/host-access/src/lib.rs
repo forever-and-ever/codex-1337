@@ -151,6 +151,7 @@ impl Grant {
 
 struct Desk {
     root: PathBuf,
+    instructions: Option<PathBuf>,
     batch: Option<Batch>,
     // Another controller's subsequent revision can invalidate copies,
     // but never inherits them or restores them from the ledger.
@@ -185,6 +186,7 @@ impl Desk {
     fn new(home: &Path) -> Self {
         Self {
             root: Self::root(home),
+            instructions: None,
             batch: None,
             window: Mutex::default(),
             pending: Mutex::default(),
@@ -301,7 +303,24 @@ pub fn governed() -> bool {
 }
 
 pub fn attach(home: &Path, thread: &str, source: Option<&str>, resume: bool) -> Result<()> {
-    let desk = DESK.get_or_init(|| Desk::new(home));
+    attach_with_instructions(home, thread, source, resume, None)
+}
+
+pub fn attach_with_instructions(
+    home: &Path,
+    thread: &str,
+    source: Option<&str>,
+    resume: bool,
+    instructions: Option<&Path>,
+) -> Result<()> {
+    let desk = DESK.get_or_init(|| Desk {
+        instructions: instructions.map(Path::to_owned),
+        ..Desk::new(home)
+    });
+    ensure!(
+        desk.instructions.as_deref() == instructions,
+        "Host instruction audience changed"
+    );
     ensure!(desk.root == Desk::root(home), "Host profile changed");
     let thread = thread.parse()?;
     if let Some(batch) = &desk.batch {

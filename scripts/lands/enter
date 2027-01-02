@@ -67,6 +67,7 @@ case "$1" in
             fi
             box+=(
                 --ro-bind /etc/codex-grants /etc/codex-grants
+                --symlink /etc/codex-grants/instructions /instructions
                 --ro-bind /etc/codex-land-scope.json /etc/codex-land-scope.json
                 --ro-bind "$here/../distribution" /opt/distribution
                 --ro-bind /usr/share /usr/share
@@ -147,6 +148,10 @@ case "$1" in
             --setenv CODEX_HOME "$profile"
         )
         if [[ $1 == managed ]]; then
+            # Old images seeded private copies of the whole skill library.
+            # Hide them, leaving a fresh cache for bundled system skills.
+            [[ ! -L $profile && ! -L $profile/skills ]]
+            box+=(--perms 0700 --tmpfs "$profile/skills")
             # The workspace was checked above. Run only the fixed entry
             # point until it has applied the desktop socket restriction.
             start=$work

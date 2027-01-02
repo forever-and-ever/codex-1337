@@ -587,7 +587,14 @@ impl Editor {
                 canvas.line(0, "Choose file or folder".bold());
                 canvas.line(
                     1,
-                    center_truncate_path(&picker.dir.display().to_string(), w.into()),
+                    center_truncate_path(
+                        &picker
+                            .item(picker.index)
+                            .map_or(&picker.dir, |item| &item.path)
+                            .display()
+                            .to_string(),
+                        w.into(),
+                    ),
                 );
                 let mut end = h - 1;
                 let x = canvas.button(
@@ -596,7 +603,16 @@ impl Editor {
                     shortcut("Enter", "Choose"),
                     Action::Pick(picker.index),
                 );
-                canvas.button(end, x, shortcut("Esc", "Back"), Action::Back);
+                let x = canvas.button(end, x, shortcut("Esc", "Back"), Action::Back);
+                if let Some(item) = picker.item(picker.index) {
+                    let right = item.kind != super::picker::Kind::Open || item.depth == 0;
+                    canvas.button(
+                        end,
+                        x,
+                        shortcut("← →", "Fold/open"),
+                        Action::Navigate(picker.index, right),
+                    );
+                }
                 canvas.line(2, Line::from("Filter").style(secondary_text_style()));
                 canvas.input(2, 8, &picker.filter);
                 if let Some(error) = &self.error {
@@ -613,8 +629,27 @@ impl Editor {
                 for (y, i) in (3..end).zip(window) {
                     let Some(item) = picker.item(i) else { continue };
                     let prefix = if picker.index == i { "› " } else { "  " };
-                    let label = center_truncate_path(&item.label, usize::from(w - 2));
-                    canvas.line(y, format!("{prefix}{label}"));
+                    let indent = item.depth.saturating_mul(2).min(usize::from(w / 3));
+                    let label = center_truncate_path(
+                        &item.label,
+                        usize::from(w).saturating_sub(4 + indent),
+                    );
+                    canvas.line(
+                        y,
+                        format!("{prefix}{}{}{label}", " ".repeat(indent), item.marker()),
+                    );
+                    if item.depth > 0
+                        && matches!(
+                            item.kind,
+                            super::picker::Kind::Open | super::picker::Kind::Folder
+                        )
+                    {
+                        let hit = canvas.rect(y, cells(indent + 2), 2);
+                        canvas.hits.targets.push((
+                            hit,
+                            Action::Navigate(i, item.kind == super::picker::Kind::Folder),
+                        ));
+                    }
                     let rect = canvas.rect(y, 0, w);
                     if picker.index == i {
                         canvas.buf.set_style(rect, selection_style());

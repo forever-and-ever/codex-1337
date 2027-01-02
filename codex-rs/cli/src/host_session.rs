@@ -1,4 +1,5 @@
 //! A dedicated user service owns the TUI, its in-process server and its last descendant.
+use codex_config::land_access::instructions::Desktop as Audience;
 use std::io::IsTerminal;
 use std::ops::ControlFlow;
 use std::os::unix::fs::MetadataExt;
@@ -124,6 +125,11 @@ pub(super) fn enter(cli: &mut MultitoolCli) -> anyhow::Result<ControlFlow<()>> {
         _ => None,
     };
     codex_install_context::host_session::authorize(mode, hint.or(cli.interactive.cwd.as_deref()))?;
+    match mode {
+        Mode::Host => Audience::Host,
+        Mode::Operator => Audience::Operator,
+    }
+    .install(std::path::Path::new("/run/codex-land-grants"))?;
     cli.interactive.no_daemon = true;
     cli.interactive.cwd = Some("/".into());
     if let Some(Subcommand::Resume(resume)) = &mut cli.subcommand {

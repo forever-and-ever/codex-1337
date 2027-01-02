@@ -689,7 +689,8 @@ codex --host resume example
 Approve the graphical password prompt. Over SSH, enable X11 forwarding.
 **HOST 0 paths** means no desktop files are shared. The password opens
 the controller, not your home. The start directory is a picker hint.
-Use `/access` to share files.
+Use `/access` to share files. The [instructions and skills](land-access.md#instructions)
+you select for Host appear separately under `/instructions`.
 
 **New Files Request** lists the desktop paths the agent wants. If it
 doesn't know the location, it asks in chat. **A** approves the edited
@@ -698,7 +699,8 @@ or another menu is open, the request waits until the prompt is free.
 **Esc** leaves a reminder by the prompt; use `/access` to reopen it.
 
 - **Enter** replaces a path. Type or paste it, or press **Tab** to browse.
-  Choose the real location, not a symlink.
+  **→** opens a folder in place, **←** folds it or selects its parent.
+  **Enter** picks the path for review. Choose the real location, not a symlink.
 - **Space** switches between read-only `[r]` and read/write `[rw]`.
   Requests start read/write unless the agent asks for less. **Del** drops
   a request row; **U** undoes it. Dropping a row never revokes access.
@@ -871,7 +873,9 @@ resource exhaustion and total CPU starvation can prevent a reply.
 
 ## Skill-gated MCP tools
 
-The model sees each available skill's name, description and file location.
+The model sees each advertised skill's name, description and file location.
+For personal skills, the [matrix](land-access.md) determines which
+packages are installed. Selection alone never activates a tool gate.
 Repeated path prefixes can be shown once as named roots; this shortens the
 catalog without dropping the description that tells the model when to use a skill.
 

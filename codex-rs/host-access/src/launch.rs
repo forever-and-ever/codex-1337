@@ -280,6 +280,7 @@ struct Plan<'a> {
     scope: Scope,
     stage: &'a Path,
     scratch: PathBuf,
+    instructions: Option<&'a Path>,
 }
 
 #[derive(Serialize)]
@@ -380,6 +381,11 @@ fn prepare<'a>(family: Family, table: &'a Table, stage: &'a TempDir) -> Result<P
         scope,
         stage: stage.path(),
         scratch,
+        instructions: family
+            .desk
+            .instructions
+            .as_deref()
+            .filter(|path| path.is_dir()),
     })
 }
 

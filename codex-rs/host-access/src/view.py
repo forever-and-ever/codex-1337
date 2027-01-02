@@ -460,6 +460,12 @@ def prepare(plan: dict, stack: ExitStack) -> tuple[list[str], list[int], dict, d
     ]
     descriptors = [seccomp]
     sources = runtime()
+    if corpus := plan.get("instructions"):
+        directory = Path(corpus)
+        require(plan["scope"]["kind"] == "interactive")
+        require(directory.resolve(strict=True) == directory and directory.is_dir())
+        require(not boundaries(directory))
+        sources["/instructions"] = corpus
     expected = {}
     for dest, src in sources.items():
         expected[Path(dest)] = (Path(src), False)

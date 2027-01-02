@@ -53,8 +53,9 @@ routine review. All three use the land's files. A change doesn't answer
 an outstanding prompt. On resume, old Workspace and Read Only selections
 keep their reviewer and use land-wide files. Managed limits still apply.
 
-Use [`/lands`](land-access.md) to choose providers, personal skills, Depot workers and
-new-chat permissions or create another land.
+Use [`/lands`](land-access.md) to create a land or set providers, instructions,
+personal skills, Depot workers and new-chat permissions. Host and Operator
+have their own instruction and skill columns.
 
 Paste images or copy text in the terminal. A click can open a web URL
 or show a read-only snapshot of a project text file in a separate terminal.
@@ -191,7 +192,9 @@ operator's private state directory). The worker reads the result as
 `/etc/codex/config.toml`. Edit the operator file, not this output.
 Land-local `~/.codex/config.toml` takes precedence for these settings.
 Keep the last model, provider routing, permissions, trusted paths,
-instructions, hooks and tools in the land. No profile goes over SSH.
+project instructions, hooks and tools in the land. The desktop publishes
+[selected instructions and skills](land-access.md#instructions) read-only
+under `/instructions`. No profile goes over SSH.
 
 Use `/account` to choose a shared ChatGPT or Claude login. The selected
 chat switches as usual. Other local lands pick up the default on the next

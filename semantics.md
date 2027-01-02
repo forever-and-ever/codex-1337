@@ -145,7 +145,7 @@ across files. Report partial or uncertain completion. No denied or stale
 approval may publish a copy or release an install. Assume unrelated writers do not race the final checked
 write; external changes while reviewing must invalidate the proposal.
 
-The family table alone determines the interactive Host file view. Project
+The family table alone determines the interactive Host desktop grants. Project
 each live grant or working copy's write bit unchanged into both listings
 and execution. A changed live object or a read-only mount under a writable
 grant invalidates the view; never silently downgrade. Ordinary chat presets, including old Read Only
@@ -161,7 +161,7 @@ does not inherit the previous one's presentation or answer.
 
 Every new model-directed operation requires the current family revision
 and a verified private view of that layout. Preserve runtime and scratch as
-explicit exceptions. No cwd, home, project instructions, hooks, plugin,
+explicit exceptions, alongside the published instruction tree. No cwd, home, project instructions, hooks, plugin,
 user environment, session storage or implicit file tool comes with the
 password, a broader sandbox preset or a model request. Only explicit user
 input, reviewed assets, permitted history and scoped outputs may enter
@@ -275,8 +275,9 @@ pilot, shell commands run only in the land and web addresses are text.
 
 ## Land access
 
-Only the operator can edit land access. An edit addresses one installed
-land by ID, never Host. Save all choices together or none. Reject a
+Only the operator can edit land access. Address installed lands by ID.
+Host and Operator have independent instruction selections, never a land's
+provider or worker controls. Save all choices together or none. Reject a
 stale edit. Neither editing nor requesting a land changes the controller's
 destinations, their order, the default destination or any draft.
 
@@ -285,11 +286,32 @@ identify lands through their installed records. The file carries no login,
 command or deployment authority. An editor may change one land without
 overwriting another land or comments on unrelated settings.
 
-Personal skills are a positive selection of approved operator snapshots.
-Only selected names enter a managed land's skill catalogue. Missing means
-none. Neither enabling Git nor enabling a worker enables any personal skill.
-Project and bundled skills keep their own scope. Renewing a credential must
-not invalidate a published skill path or change its contents.
+### Published instructions
+
+For a managed land, interactive Host or Operator, first select an edition,
+then discover and disclose from it. At /instructions publish the product
+manuals, that audience's environment, its selected standing instructions
+and its selected personal skill packages. No publication in desktop batch
+jobs. Only the operator supplies personal material. No live pointers to
+the source. Only read access through this route.
+
+Standing choices override defaults by name. Skills require positive
+selection; neither a reference, a default instruction, Git nor a worker
+selects one. Intersect with installed packages before reading payloads.
+With that input fixed, changing any other skill in the library leaves the
+edition and new model inputs unchanged. The operator's matrix is not a
+model input. Missing or invalid authority cannot retain a prior selection.
+Avoid changing the edition on an unrelated credential refresh.
+
+Discoverability, the catalogue budget, invocation and tool activation
+can narrow disclosure, never broaden the edition. A selected package
+includes its regular supporting files. References confer no authority.
+The prompt uses the published text and logical paths, not the operator's
+source paths. No directory discovery on the desktop. Land project and
+bundled skills retain their own scope. Withdrawal removes future access
+through this route, not history, earlier copies or open descriptors.
+
+### Provider access
 
 Provider access permits a service to receive this land's data, including
 existing conversations. It does not select a login. At publication, admit

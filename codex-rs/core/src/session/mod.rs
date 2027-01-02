@@ -930,7 +930,13 @@ impl Session {
         let environment_selections =
             TurnEnvironmentSelection::select_all(environment_requests, &selected_capability_roots);
         // Enforce snapshot-only instructions for both managed and inline isolated sessions.
-        let instructions = if isolation != codex_extension_api::SessionIsolation::Inherit {
+        let mut instructions = if crate::host_files::active() {
+            // TELOS(host-file-view): a controller read is not a model input.
+            SessionInstructions {
+                project_snapshot: Some(Arc::default()),
+                ..SessionInstructions::default()
+            }
+        } else if isolation != codex_extension_api::SessionIsolation::Inherit {
             SessionInstructions {
                 user: instructions.user,
                 thread: instructions.thread,
@@ -984,6 +990,14 @@ impl Session {
         };
 
         let mut config = crate::host_files::configured(config);
+        if let Some(audience) =
+            thread_extension_init.remove::<crate::host_files::publication::Audience>()
+            && thread_extension_init
+                .get::<codex_protocol::tool_policy::ToolPolicyCeiling>()
+                .is_none()
+        {
+            audience.configure(&mut config, &mut instructions);
+        }
         crate::openrouter::normalize_batch_selector(&mut config);
         let mut config = Arc::new(config);
         let configured_runtime = crate::runtime_auth::runtime_for_config(
@@ -1121,7 +1135,10 @@ impl Session {
         let base_instructions = config
             .base_instructions
             .clone()
-            .or_else(|| conversation_history.get_base_instructions().map(|s| s.text))
+            .or_else(|| {
+                crate::host_files::publication::historical_base(&conversation_history)
+                    .map(|s| s.text)
+            })
             .unwrap_or_else(|| render_model_instructions(&model_info));
 
         // A fork records its initial catalog in the new thread's creation metadata.

@@ -4535,7 +4535,8 @@ impl Config {
         // Load base instructions override from a file if specified. If the
         // path is relative, resolve it against the effective cwd so the
         // behaviour matches other path-like config values.
-        let model_instructions_path = cfg.model_instructions_file.as_ref();
+        let model_instructions_path = cfg.model_instructions_file.as_ref()
+            .filter(|_| codex_config::land_access::instructions::root().is_none());
         let file_base_instructions = Self::try_read_non_empty_file(
             fs,
             model_instructions_path,
