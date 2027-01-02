@@ -6,7 +6,7 @@ oh and supports Claude lmao
 
 - Claude subscriptions and OpenRouter, including endpoint selection and batch inference
 - [Per-chat accounts and model presets](docs/fork.md#new-chats-and-model-slots), [quota reserves](docs/fork.md#weekly-chatgpt-reserve) and [automatic resets](docs/fork.md#usage-resets)
-- [One browser](docs/fork.md#agents-and-saved-conversations) for running and stopped chats across [local and SSH backends](docs/fork.md#laptop-access-over-ssh), with automatic reconnect
+- [One browser](docs/fork.md#agents-and-saved-conversations) for running and stopped chats across [local and SSH backends](docs/fork.md#laptop-access-over-ssh), with a folder tree for new chats and automatic reconnect
 - Direct delegation across providers, persistent agent teams and live subagent transcripts
 - [Branching prompt history](docs/fork.md#prompt-versions) (`Alt+Z`), dialogue-only navigation (`Alt+W`) and `/btw` chats you can reopen or fork
 - Foldable tool calls with [image previews](docs/fork.md#pasted-images), inline token counts, cache indicators and [inspectable model input](docs/fork.md#model-input)

@@ -375,13 +375,9 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
                 codex_app_server_protocol::ThreadStatus::Idle,
             );
             highlighted.cwd = launch.path().abs().into();
-            if mode == "local" {
-                let recent_id = ThreadId::new();
-                let mut recent = highlighted.clone();
-                recent.id = recent_id.to_string();
-                recent.cwd = destination.path().abs().into();
-                app.agents_overview.threads.insert(recent_id, Some(recent));
-            }
+            // The destination has no thread. A file with the same prefix must not be selectable.
+            std::fs::write(launch.path().join("new  task-000"), "file")?;
+            std::fs::create_dir_all(launch.path().join("browse/.hidden/leaf"))?;
             let view = app.agents_overview_view(vec![highlighted], Some(selected));
             app.chat_widget.show_bottom_pane_view(Box::new(view));
             let new_task = KeyEvent::new(KeyCode::Char('n'), KeyModifiers::CONTROL);
@@ -393,19 +389,60 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
             assert!(recorded_params(&requests, "thread/start").is_empty());
             app.chat_widget.handle_key_event(new_task);
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            app.settle_turn_submissions(&mut server).await?;
+            drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+            let tree = render_bottom_popup(&app.chat_widget, 78);
+            assert!(
+                tree.contains("▷ browse/") && !tree.contains("task-000"),
+                "{tree}"
+            );
+            let reads = recorded_params(&requests, "fs/readDirectory");
+            assert!(
+                !reads.is_empty()
+                    && reads
+                        .iter()
+                        .all(|p| p["path"] == launch.path().to_string_lossy().as_ref()),
+                "{reads:?}"
+            );
             if mode.starts_with("remote") && launch_override {
-                std::fs::write(launch.path().join("new  task-000"), "file")?;
-                app.chat_widget.handle_key_event(KeyCode::Tab.into());
-                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
-                app.settle_turn_submissions(&mut server).await?;
-                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                for (key, entry) in [
+                    (KeyCode::Down, None),
+                    (KeyCode::Right, Some(".hidden")),
+                    (KeyCode::Right, None),
+                    (KeyCode::Right, Some("leaf")),
+                ] {
+                    app.chat_widget.handle_key_event(key.into());
+                    if let Some(entry) = entry {
+                        drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                        app.settle_turn_submissions(&mut server).await?;
+                        let tree = render_bottom_popup(&app.chat_widget, 78);
+                        assert!(tree.contains(&format!("▷ {entry}/")), "{tree}");
+                    }
+                }
                 assert_eq!(
-                    recorded_params(&requests, "fs/readDirectory"),
-                    vec![serde_json::json!({"path": launch.path()})]
+                    &recorded_params(&requests, "fs/readDirectory")[reads.len()..],
+                    &[
+                        serde_json::json!({"path": launch.path().join("browse")}),
+                        serde_json::json!({"path": launch.path().join("browse/.hidden")}),
+                    ]
+                );
+                app.chat_widget.handle_key_event(KeyCode::Left.into());
+                let folded = render_bottom_popup(&app.chat_widget, 78);
+                assert!(
+                    !folded.contains("leaf/") && folded.contains("▷ .hidden/"),
+                    "{folded}"
                 );
                 assert!(recorded_params(&requests, "fs/getMetadata").is_empty());
                 app.chat_widget.handle_paste("new  task-".into());
             } else if mode.starts_with("remote") {
+                app.chat_widget
+                    .handle_paste(launch.path().join("new  task-000").display().to_string());
+                app.chat_widget.handle_key_event(KeyCode::Enter.into());
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                app.settle_turn_submissions(&mut server).await?;
+                drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
+                let rejected = render_bottom_popup(&app.chat_widget, 78);
+                assert!(rejected.contains("Not a folder."), "{rejected}");
                 app.chat_widget
                     .handle_paste(destination.path().display().to_string());
             } else {
@@ -417,10 +454,12 @@ async fn command_center_new_reads_server_defaults_for_actual_destination() -> Re
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
             app.settle_turn_submissions(&mut server).await?;
             drain_app_events(&mut app, &mut tui, &mut server, &mut events).await?;
-            assert_eq!(
-                recorded_params(&requests, "fs/getMetadata"),
-                vec![serde_json::json!({"path": destination.path()})]
-            );
+            let mut checked = Vec::new();
+            if mode.starts_with("remote") && !launch_override {
+                checked.push(serde_json::json!({"path": launch.path().join("new  task-000")}));
+            }
+            checked.push(serde_json::json!({"path": destination.path()}));
+            assert_eq!(recorded_params(&requests, "fs/getMetadata"), checked);
         } else {
             app.new_agents_overview_session(&mut tui, &mut server, /*cwd*/ None)
                 .await?;

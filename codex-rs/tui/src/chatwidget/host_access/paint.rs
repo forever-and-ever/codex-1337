@@ -17,6 +17,7 @@ use super::Page;
 use super::review::Review;
 use super::review::Row as DiffRow;
 use crate::bottom_pane::TextArea;
+use crate::chatwidget::file_browser::Status;
 use crate::footer_hint::shortcut;
 use crate::footer_hint::wrap_hint_rows;
 use crate::key_hint::key_label_spans;
@@ -576,6 +577,10 @@ impl Editor {
             Page::Path(location) => {
                 canvas.line(0, "Desktop path".bold());
                 canvas.input(2, 0, &location.input);
+                if self.pending.is_some() {
+                    canvas.line(h - 1, "Checking…  Esc Cancel");
+                    return;
+                }
                 if let Some(error) = &self.error {
                     for (y, line) in (3..h - 1).zip(wrapped(error, w)) {
                         canvas.line(
@@ -588,80 +593,7 @@ impl Editor {
                 let x = canvas.button(h - 1, x, shortcut("Tab", "Browse"), Action::Browse);
                 canvas.button(h - 1, x, shortcut("Esc", "Back"), Action::Back);
             }
-            Page::Browse(_, picker) => {
-                canvas.line(0, "Choose file or folder".bold());
-                canvas.line(
-                    1,
-                    center_truncate_path(
-                        &picker
-                            .item(picker.index)
-                            .map_or(&picker.dir, |item| &item.path)
-                            .display()
-                            .to_string(),
-                        w.into(),
-                    ),
-                );
-                let mut end = h - 1;
-                let x = canvas.button(
-                    end,
-                    0,
-                    shortcut("Enter", "Choose"),
-                    Action::Pick(picker.index),
-                );
-                let x = canvas.button(end, x, shortcut("Esc", "Back"), Action::Back);
-                if let Some(item) = picker.item(picker.index) {
-                    let right = item.kind != super::picker::Kind::Open || item.depth == 0;
-                    canvas.button(
-                        end,
-                        x,
-                        shortcut("← →", "Fold/open"),
-                        Action::Navigate(picker.index, right),
-                    );
-                }
-                canvas.line(2, Line::from("Filter").style(secondary_text_style()));
-                canvas.input(2, 8, &picker.filter);
-                if let Some(error) = &self.error {
-                    end -= 1;
-                    canvas.line(
-                        end,
-                        Line::from(error.clone()).style(status_style(StatusTone::Attention)),
-                    );
-                }
-                let window = canvas.window(3, end, picker.visible.len(), picker.index);
-                if picker.visible.is_empty() && end > 3 {
-                    canvas.line(3, "No matches");
-                }
-                for (y, i) in (3..end).zip(window) {
-                    let Some(item) = picker.item(i) else { continue };
-                    let prefix = if picker.index == i { "› " } else { "  " };
-                    let indent = item.depth.saturating_mul(2).min(usize::from(w / 3));
-                    let label = center_truncate_path(
-                        &item.label,
-                        usize::from(w).saturating_sub(4 + indent),
-                    );
-                    canvas.line(
-                        y,
-                        format!("{prefix}{}{}{label}", " ".repeat(indent), item.marker()),
-                    );
-                    if item.depth > 0
-                        && matches!(
-                            item.kind,
-                            super::picker::Kind::Open | super::picker::Kind::Folder
-                        )
-                    {
-                        let hit = canvas.rect(y, cells(indent + 2), 2);
-                        canvas.hits.targets.push((
-                            hit,
-                            Action::Navigate(i, item.kind == super::picker::Kind::Folder),
-                        ));
-                    }
-                    let rect = canvas.rect(y, 0, w);
-                    if picker.index == i {
-                        canvas.buf.set_style(rect, selection_style());
-                    }
-                    canvas.hits.targets.push((rect, Action::Pick(i)));
-                }
-            }
+            Page::Browse(..) => unreachable!("the browser paints its own dialog"),
             Page::Details { lines, offset } => {
                 canvas.line(0, "File Access".bold());
                 let body: Vec<_> = lines.iter().flat_map(|line| wrapped(line, w)).collect();
@@ -693,7 +625,7 @@ impl Renderable for Editor {
                 n + controls + if draft.requesting() { 7 } else { 4 }
             }
             Page::Path(_) => 6 + self.error.as_ref().map_or(0, |e| wrapped(e, w).len()),
-            Page::Browse(_, picker) => picker.items_len().clamp(3, 9) + 5,
+            Page::Browse(_, tree) => return tree.height(),
             Page::Review(_) => 19,
             Page::Details { .. } => 12,
         };
@@ -701,6 +633,17 @@ impl Renderable for Editor {
     }
 
     fn render(&self, area: Rect, buf: &mut Buffer) {
+        if let Page::Browse(_, tree) = &self.page {
+            let status = if self.pending.is_some() {
+                Status::Busy("Checking…")
+            } else if let Some(error) = &self.error {
+                Status::Error(error)
+            } else {
+                Status::Ready
+            };
+            tree.render(area, buf, "Choose file or folder", status);
+            return;
+        }
         let block = Block::bordered()
             .border_type(BorderType::Rounded)
             .border_style(accent_style());
@@ -734,6 +677,10 @@ impl Renderable for Editor {
     }
 
     fn cursor_pos(&self, _area: Rect) -> Option<(u16, u16)> {
-        self.painted.borrow().cursor
+        if let Page::Browse(_, tree) = &self.page {
+            tree.cursor()
+        } else {
+            self.painted.borrow().cursor
+        }
     }
 }

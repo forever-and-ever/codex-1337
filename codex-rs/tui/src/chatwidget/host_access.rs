@@ -6,11 +6,9 @@ mod review;
 #[cfg(test)]
 mod tests;
 
-use std::cell::Cell;
 use std::cell::RefCell;
 use std::path::Path;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::Instant;
 
 use anyhow::Result;
@@ -41,14 +39,15 @@ use crate::keymap::KeymapContextSet;
 use crate::terminal_program_status::ProgramStatusKind;
 use crate::tui::FrameRequester;
 
+use super::file_browser::Action as BrowserAction;
+use super::file_browser::Branch;
+use super::file_browser::Browser;
+use super::file_browser::FilePointer;
 use paint::Painted;
 use picker::Location;
-use picker::Picker;
 use review::Review;
 
 const VIEW: &str = "host-files";
-
-pub(crate) type FilePointer = Rc<Cell<Option<MouseEvent>>>;
 
 pub(crate) fn listen(tx: &AppEventSender) -> Option<AbortOnDropHandle<()>> {
     host_session::active().then(|| {
@@ -119,8 +118,7 @@ impl ChatWidget {
     }
 
     fn show_file_access(&mut self, family: Family, ticket: Option<Ticket>) {
-        let pointer = FilePointer::default();
-        self.bottom_pane.file_pointer = Rc::downgrade(&pointer);
+        let pointer = self.file_pointer(VIEW);
         self.bottom_pane.show_view(Box::new(Editor::new(
             family,
             ticket,
@@ -128,32 +126,13 @@ impl ChatWidget {
             self.frame_requester.clone(),
         )));
     }
-
-    pub(crate) fn handle_file_mouse(&mut self, mouse: MouseEvent) -> bool {
-        let pane = &mut self.bottom_pane;
-        if pane.active_view_id() != Some(VIEW) || pane.centered_dialog().is_none() {
-            return false;
-        }
-        if let Some(pointer) = pane.file_pointer.upgrade()
-            && matches!(
-                mouse.kind,
-                MouseEventKind::Down(MouseButton::Left)
-                    | MouseEventKind::ScrollUp
-                    | MouseEventKind::ScrollDown
-            )
-        {
-            pointer.set(Some(mouse));
-            pane.pre_draw_tick();
-        }
-        true
-    }
 }
 
 enum Page {
     List,
     Note,
     Path(Location),
-    Browse(Location, Box<Picker>),
+    Browse(Location, Box<Browser>),
     Details { lines: Vec<String>, offset: usize },
     Review(Review),
 }
@@ -180,16 +159,13 @@ enum Action {
     Back,
     Accept,
     Browse,
-    Pick(usize),
-    Navigate(usize, bool),
 }
 
 enum Update {
     Open(Draft, Option<Review>),
     Review(Review),
     Selected(Draft, usize),
-    Browse(Box<Picker>),
-    Expanded(picker::Branch),
+    Browse(Branch),
     Details(Vec<String>),
     Committed,
 }
@@ -276,17 +252,13 @@ impl Editor {
                 self.draft = Some(draft);
                 self.page = Page::List;
             }
-            Ok(Update::Expanded(branch)) => {
-                if let Page::Browse(_, picker) = &mut self.page {
-                    picker.expand(branch);
+            Ok(Update::Browse(branch)) => {
+                if let Page::Browse(_, tree) = &mut self.page {
+                    tree.attach(branch);
+                } else if let Page::Path(entry) = std::mem::replace(&mut self.page, Page::List) {
+                    self.page = Page::Browse(entry, Box::new(Browser::from_listing(branch)));
                 }
             }
-            Ok(Update::Browse(picker)) => match std::mem::replace(&mut self.page, Page::List) {
-                Page::Path(entry) | Page::Browse(entry, _) => {
-                    self.page = Page::Browse(entry, picker);
-                }
-                other => self.page = other,
-            },
             Ok(Update::Details(lines)) => self.page = Page::Details { lines, offset: 0 },
             Err(error) => self.error = Some(error.to_string()),
         }
@@ -296,7 +268,6 @@ impl Editor {
         let Some(draft) = &self.draft else { return };
         let (index, last) = match &mut self.page {
             Page::List => (&mut self.selected, draft.rows().len().saturating_sub(1)),
-            Page::Browse(_, picker) => (&mut picker.index, picker.visible.len().saturating_sub(1)),
             Page::Details { offset, .. } | Page::Review(Review { offset, .. }) => {
                 (offset, self.painted.borrow().max_scroll)
             }
@@ -431,33 +402,8 @@ impl Editor {
                         .unwrap_or(Path::new("/"))
                         .to_owned();
                     self.run(WorkKind::Inspect, move || {
-                        Ok(Update::Browse(Box::new(Picker::start(&hint, root)?)))
+                        picker::start(&hint, root).map(Update::Browse)
                     });
-                }
-            }
-            Action::Navigate(index, right) => {
-                if let Page::Browse(_, picker) = &mut self.page
-                    && let Some((dir, depth)) = picker.navigate(index, right)
-                {
-                    if depth == 0 {
-                        self.browse(dir);
-                    } else {
-                        self.run(WorkKind::Inspect, move || {
-                            Ok(Update::Expanded(picker::Branch::read(dir, depth)?))
-                        });
-                    }
-                }
-            }
-            Action::Pick(index) => {
-                if let Page::Browse(_, picker) = &self.page
-                    && let Some(item) = picker.item(index)
-                {
-                    let path = item.path.clone();
-                    if item.kind == picker::Kind::Parent {
-                        self.browse(path);
-                    } else {
-                        self.select_path(path);
-                    }
                 }
             }
             Action::Details => {
@@ -473,10 +419,17 @@ impl Editor {
         }
     }
 
-    fn browse(&mut self, dir: PathBuf) {
-        self.run(WorkKind::Inspect, move || {
-            Ok(Update::Browse(Box::new(Picker::read(dir)?)))
-        });
+    fn browse_action(&mut self, action: Option<BrowserAction>) {
+        self.painted.take();
+        self.error = None;
+        match action {
+            Some(BrowserAction::Browse(read)) => self.run(WorkKind::Inspect, move || {
+                picker::read(read).map(Update::Browse)
+            }),
+            Some(BrowserAction::Choose(path)) => self.select_path(path),
+            Some(BrowserAction::Back) => self.back(),
+            None => {}
+        }
     }
 
     fn select_path(&mut self, path: PathBuf) {
@@ -497,6 +450,11 @@ impl Editor {
         if self.pending.is_some() || !event.modifiers.is_empty() {
             return;
         }
+        if let Page::Browse(_, tree) = &mut self.page {
+            let action = tree.mouse(event);
+            self.browse_action(action);
+            return;
+        }
         match event.kind {
             MouseEventKind::ScrollDown => self.move_by(1),
             MouseEventKind::ScrollUp => self.move_by(-1),
@@ -514,9 +472,8 @@ impl Editor {
                     self.act(action);
                 }
             }
-            _ => return,
+            _ => (),
         }
-        self.frame.schedule_interactive_frame();
     }
 
     fn input(&mut self) -> Option<&mut TextArea> {
@@ -555,7 +512,6 @@ impl BottomPaneView for Editor {
     }
 
     fn handle_key_event(&mut self, key: KeyEvent) {
-        use KeyCode::Backspace;
         use KeyCode::Char;
         use KeyCode::Delete;
         use KeyCode::Down;
@@ -563,7 +519,6 @@ impl BottomPaneView for Editor {
         use KeyCode::Enter;
         use KeyCode::Esc;
         use KeyCode::Home;
-        use KeyCode::Left;
         use KeyCode::PageDown;
         use KeyCode::PageUp;
         use KeyCode::Tab;
@@ -573,8 +528,18 @@ impl BottomPaneView for Editor {
         }
         if self.pending.is_some() {
             if key.code == Esc && key.kind == KeyEventKind::Press {
-                self.on_ctrl_c();
+                if matches!(self.page, Page::Path(_) | Page::Browse(..)) {
+                    // Discard this inspection's receiver, not the user's pending edits.
+                    self.pending = None;
+                } else {
+                    self.on_ctrl_c();
+                }
             }
+            return;
+        }
+        if let Page::Browse(_, tree) = &mut self.page {
+            let action = tree.key(key);
+            self.browse_action(action);
             return;
         }
         if key.code == Esc && key.kind == KeyEventKind::Press {
@@ -599,16 +564,6 @@ impl BottomPaneView for Editor {
             return;
         }
         if !key.modifiers.difference(KeyModifiers::SHIFT).is_empty() {
-            return;
-        }
-        if let Page::Browse(_, picker) = &mut self.page
-            && (matches!(key.code, Char(_))
-                || key.code == Backspace && !picker.filter.text().is_empty())
-        {
-            picker.filter.input(key);
-            picker.filter_changed();
-            self.painted.borrow_mut().targets.clear();
-            self.error = None;
             return;
         }
         let page = isize::from(self.painted.borrow().page.max(1));
@@ -654,10 +609,7 @@ impl BottomPaneView for Editor {
             (Page::List, Char('+')) => Action::Add,
             (Page::List, Char('?')) => Action::Details,
             (Page::Details { .. }, Char('s')) => Action::Stop,
-            (Page::Details { .. }, Char('?') | Enter) | (Page::Browse(_, _), Tab) => Action::Back,
-            (Page::Browse(_, picker), Enter) => Action::Pick(picker.index),
-            (Page::Browse(_, picker), Backspace | Left) => Action::Navigate(picker.index, false),
-            (Page::Browse(_, picker), KeyCode::Right) => Action::Navigate(picker.index, true),
+            (Page::Details { .. }, Char('?') | Enter) => Action::Back,
             _ => return,
         };
         self.act(action);
@@ -668,6 +620,10 @@ impl BottomPaneView for Editor {
             return false;
         }
         match &mut self.page {
+            Page::Browse(_, tree) => {
+                self.error = tree.paste(&pasted).err().map(str::to_owned);
+                return true;
+            }
             Page::Path(location) => {
                 let path = pasted.trim_end_matches(['\r', '\n']);
                 if path.contains(char::is_control) {
